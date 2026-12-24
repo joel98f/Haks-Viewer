@@ -81,7 +81,7 @@ jobs:
 
               defaultConfig {
                   applicationId 'com.haks.viewer'
-                  minSdk 23
+                  minSdk 26
                   targetSdk 34
                   versionCode 2
                   versionName '0.2'
