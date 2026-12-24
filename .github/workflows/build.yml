@@ -41,8 +41,6 @@ jobs:
               exit 1
             fi
 
-            echo "Using SDK manager: $SDKMANAGER"
-
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
 
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
@@ -76,6 +74,7 @@ jobs:
           plugins {
               id 'com.android.application' version '8.5.2'
           }
+
           android {
               namespace 'com.haks.viewer'
               compileSdk 34
@@ -84,14 +83,31 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 23
                   targetSdk 34
-                  versionCode 1
-                  versionName '0.1'
+                  versionCode 2
+                  versionName '0.2'
               }
 
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
+
+              packaging {
+                  resources {
+                      excludes += [
+                          'META-INF/DEPENDENCIES',
+                          'META-INF/LICENSE',
+                          'META-INF/LICENSE.txt',
+                          'META-INF/NOTICE',
+                          'META-INF/NOTICE.txt',
+                          'META-INF/versions/**'
+                      ]
+                  }
+              }
+          }
+
+          dependencies {
+              implementation 'org.apache.poi:poi:5.2.5'
           }
           EOF
 
@@ -100,14 +116,26 @@ jobs:
               <application
                   android:label="Haks Viewer"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:allowBackup="false">
+                  android:allowBackup="false"
+                  android:icon="@android:drawable/ic_menu_agenda">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <data android:mimeType="application/x-hwp"/>
+                          <data android:mimeType="application/vnd.hancom.hwp"/>
+                          <data android:mimeType="application/vnd.hancom.hwpx"/>
+                      </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -119,40 +147,53 @@ jobs:
           import android.app.Activity;
           import android.os.Bundle;
           import android.content.Intent;
-          import android.widget.*;
+          import android.net.Uri;
           import android.graphics.Color;
+          import android.widget.*;
           import android.util.Xml;
           import org.xmlpull.v1.XmlPullParser;
+
+          import org.apache.poi.poifs.filesystem.*;
+
           import java.io.*;
+          import java.util.*;
           import java.util.zip.*;
+          import java.nio.charset.StandardCharsets;
 
           public class MainActivity extends Activity {
 
-              TextView document;
-              int fontSize = 18;
+              private TextView document;
+              private TextView status;
+              private int fontSize = 18;
+              private int loadId = 0;
+
+              private static final int MAX_TEXT = 2000000;
+              private static final int MAX_FILE = 32 * 1024 * 1024;
 
               @Override
               public void onCreate(Bundle state) {
                   super.onCreate(state);
 
                   LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(1);
-                  root.setPadding(24, 32, 24, 24);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(24, 24, 24, 24);
                   root.setBackgroundColor(Color.WHITE);
 
                   TextView title = new TextView(this);
                   title.setText("Haks Viewer");
-                  title.setTextSize(28);
-                  title.setTextColor(Color.rgb(30,80,160));
+                  title.setTextSize(30);
+                  title.setTextColor(Color.rgb(30, 80, 160));
+                  title.setTypeface(null, 1);
                   root.addView(title);
 
                   TextView subtitle = new TextView(this);
-                  subtitle.setText("한글 문서 뷰어");
+                  subtitle.setText("HWP · HWPX 문서 뷰어  v0.2");
                   subtitle.setTextSize(14);
+                  subtitle.setTextColor(Color.DKGRAY);
                   root.addView(subtitle);
 
                   Button open = new Button(this);
-                  open.setText("HWPX 문서 열기");
+                  open.setText("한글 문서 열기");
                   root.addView(open);
 
                   LinearLayout tools = new LinearLayout(this);
@@ -163,9 +204,25 @@ jobs:
                   Button plus = new Button(this);
                   plus.setText("A+");
 
-                  tools.addView(minus);
-                  tools.addView(plus);
+                  Button share = new Button(this);
+                  share.setText("공유");
+
+                  tools.addView(minus,
+                      new LinearLayout.LayoutParams(0, -2, 1));
+
+                  tools.addView(plus,
+                      new LinearLayout.LayoutParams(0, -2, 1));
+
+                  tools.addView(share,
+                      new LinearLayout.LayoutParams(0, -2, 1));
+
                   root.addView(tools);
+
+                  status = new TextView(this);
+                  status.setText("문서를 선택하세요.");
+                  status.setTextSize(13);
+                  status.setTextColor(Color.GRAY);
+                  root.addView(status);
 
                   ScrollView scroll = new ScrollView(this);
 
@@ -174,7 +231,8 @@ jobs:
                   document.setTextColor(Color.BLACK);
                   document.setTextIsSelectable(true);
                   document.setPadding(12, 20, 12, 20);
-                  document.setText("열람할 HWPX 문서를 선택하세요.");
+                  document.setLineSpacing(4, 1.15f);
+                  document.setText("HWP 또는 HWPX 파일을 열어주세요.");
 
                   scroll.addView(document);
 
@@ -184,10 +242,12 @@ jobs:
                   setContentView(root);
 
                   open.setOnClickListener(v -> {
-                      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                      i.setType("*/*");
-                      i.addCategory(Intent.CATEGORY_OPENABLE);
-                      startActivityForResult(i, 100);
+                      Intent intent = new Intent(
+                          Intent.ACTION_OPEN_DOCUMENT);
+
+                      intent.setType("*/*");
+                      intent.addCategory(Intent.CATEGORY_OPENABLE);
+                      startActivityForResult(intent, 100);
                   });
 
                   plus.setOnClickListener(v -> {
@@ -199,94 +259,439 @@ jobs:
                       fontSize = Math.max(10, fontSize - 2);
                       document.setTextSize(fontSize);
                   });
+
+                  share.setOnClickListener(v -> {
+                      Intent intent = new Intent(Intent.ACTION_SEND);
+                      intent.setType("text/plain");
+                      intent.putExtra(Intent.EXTRA_TEXT,
+                          document.getText().toString());
+
+                      startActivity(Intent.createChooser(
+                          intent, "문서 텍스트 공유"));
+                  });
+
+                  if (Intent.ACTION_VIEW.equals(
+                      getIntent().getAction())
+                      && getIntent().getData() != null) {
+
+                      loadDocument(getIntent().getData());
+                  }
               }
 
               @Override
               protected void onActivityResult(
-                  int r, int c, Intent data) {
+                  int request, int result, Intent data) {
 
-                  super.onActivityResult(r, c, data);
+                  super.onActivityResult(request, result, data);
 
-                  if (r != 100 || c != RESULT_OK
-                      || data == null || data.getData() == null) {
-                      return;
+                  if (request == 100
+                      && result == RESULT_OK
+                      && data != null
+                      && data.getData() != null) {
+
+                      loadDocument(data.getData());
                   }
+              }
 
-                  document.setText("문서 읽는 중...");
+              private void loadDocument(Uri uri) {
+
+                  final int id = ++loadId;
+
+                  status.setText("문서 읽는 중...");
+                  document.setText("");
 
                   new Thread(() -> {
                       try {
-                          StringBuilder text = new StringBuilder();
+                          byte[] bytes;
 
-                          try (
-                              InputStream in = getContentResolver()
-                                  .openInputStream(data.getData());
-                              ZipInputStream zip = new ZipInputStream(in)
-                          ) {
-                              ZipEntry entry;
+                          try (InputStream in =
+                              getContentResolver()
+                              .openInputStream(uri)) {
 
-                              while ((entry = zip.getNextEntry()) != null) {
-
-                                  if (entry.getName().matches(
-                                      "Contents/section[0-9]+\\.xml")) {
-
-                                      XmlPullParser parser =
-                                          Xml.newPullParser();
-
-                                      parser.setFeature(
-                                          XmlPullParser.FEATURE_PROCESS_NAMESPACES,
-                                          true
-                                      );
-
-                                      parser.setInput(zip, null);
-
-                                      int event = parser.getEventType();
-
-                                      while (event !=
-                                          XmlPullParser.END_DOCUMENT) {
-
-                                          if (event ==
-                                              XmlPullParser.START_TAG
-                                              && "t".equals(parser.getName())) {
-
-                                              text.append(parser.nextText());
-
-                                          } else if (event ==
-                                              XmlPullParser.END_TAG
-                                              && "p".equals(parser.getName())) {
-
-                                              text.append("\n");
-                                          }
-
-                                          if (text.length() > 2000000) {
-                                              throw new IOException(
-                                                  "문서가 너무 큽니다.");
-                                          }
-
-                                          event = parser.next();
-                                      }
-                                  }
-
-                                  zip.closeEntry();
+                              if (in == null) {
+                                  throw new IOException(
+                                      "파일을 읽을 수 없습니다.");
                               }
+
+                              bytes = readLimited(in, MAX_FILE);
                           }
 
-                          String result = text.length() == 0
-                              ? "지원되지 않는 문서이거나 텍스트가 없습니다."
-                              : text.toString();
+                          String text;
+                          String type;
 
-                          runOnUiThread(() ->
-                              document.setText(result));
+                          if (bytes.length >= 8
+                              && (bytes[0] & 255) == 0xD0
+                              && (bytes[1] & 255) == 0xCF
+                              && (bytes[2] & 255) == 0x11
+                              && (bytes[3] & 255) == 0xE0) {
+
+                              type = "HWP";
+                              text = readHwp(bytes);
+
+                          } else if (bytes.length >= 4
+                              && bytes[0] == 0x50
+                              && bytes[1] == 0x4B) {
+
+                              type = "HWPX";
+                              text = readHwpx(bytes);
+
+                          } else {
+                              throw new IOException(
+                                  "지원하지 않는 문서 형식입니다.");
+                          }
+
+                          final String result =
+                              text.trim().isEmpty()
+                              ? "문서에서 읽을 수 있는 텍스트가 없습니다."
+                              : text;
+
+                          runOnUiThread(() -> {
+                              if (id != loadId) return;
+
+                              status.setText(type + " 문서 열람");
+                              document.setText(result);
+                          });
 
                       } catch (Exception e) {
 
-                          runOnUiThread(() ->
+                          runOnUiThread(() -> {
+                              if (id != loadId) return;
+
+                              status.setText("문서 열기 실패");
+
                               document.setText(
-                                  "문서를 열 수 없습니다. HWPX 파일을 확인하세요."
-                              ));
+                                  "문서를 열 수 없습니다.\n\n"
+                                  + e.getMessage());
+                          });
+                      }
+                  }).start();
+              }
+
+              private byte[] readLimited(
+                  InputStream in, int limit) throws IOException {
+
+                  ByteArrayOutputStream out =
+                      new ByteArrayOutputStream();
+
+                  byte[] buffer = new byte[8192];
+                  int n;
+
+                  while ((n = in.read(buffer)) != -1) {
+
+                      if (out.size() + n > limit) {
+                          throw new IOException(
+                              "문서가 너무 큽니다.");
                       }
 
-                  }).start();
+                      out.write(buffer, 0, n);
+                  }
+
+                  return out.toByteArray();
+              }
+
+              private int uint32(byte[] b, int p) {
+                  return (b[p] & 255)
+                      | ((b[p + 1] & 255) << 8)
+                      | ((b[p + 2] & 255) << 16)
+                      | ((b[p + 3] & 255) << 24);
+              }
+
+              private String readHwp(byte[] bytes)
+                  throws Exception {
+
+                  StringBuilder result = new StringBuilder();
+
+                  try (POIFSFileSystem fs =
+                      new POIFSFileSystem(
+                          new ByteArrayInputStream(bytes))) {
+
+                      DirectoryNode root = fs.getRoot();
+
+                      byte[] header;
+
+                      try (DocumentInputStream in =
+                          root.createDocumentInputStream(
+                              "FileHeader")) {
+
+                          header = readLimited(in, 4096);
+                      }
+
+                      if (header.length < 40) {
+                          throw new IOException(
+                              "잘못된 HWP 헤더입니다.");
+                      }
+
+                      String signature = new String(
+                          header, 0, 17,
+                          StandardCharsets.US_ASCII);
+
+                      if (!signature.equals(
+                          "HWP Document File")) {
+
+                          throw new IOException(
+                              "HWP 5.0 문서가 아닙니다.");
+                      }
+
+                      int flags = uint32(header, 36);
+
+                      boolean compressed = (flags & 1) != 0;
+
+                      if ((flags & 2) != 0) {
+                          throw new IOException(
+                              "암호가 설정된 문서입니다.");
+                      }
+
+                      if ((flags & 4) != 0) {
+                          throw new IOException(
+                              "배포용 문서는 지원하지 않습니다.");
+                      }
+
+                      DirectoryNode body =
+                          (DirectoryNode) root.getEntry("BodyText");
+
+                      ArrayList<String> sections =
+                          new ArrayList<>();
+
+                      for (Entry entry : body) {
+                          if (entry.getName().matches(
+                              "Section[0-9]+")) {
+
+                              sections.add(entry.getName());
+                          }
+                      }
+
+                      Collections.sort(sections, (a, b) ->
+                          Integer.compare(
+                              Integer.parseInt(a.substring(7)),
+                              Integer.parseInt(b.substring(7))));
+
+                      for (String section : sections) {
+
+                          byte[] raw;
+
+                          try (DocumentInputStream in =
+                              body.createDocumentInputStream(
+                                  section)) {
+
+                              raw = readLimited(in, MAX_FILE);
+                          }
+
+                          if (compressed) {
+                              Inflater inflater =
+                                  new Inflater(true);
+
+                              try (InflaterInputStream in =
+                                  new InflaterInputStream(
+                                      new ByteArrayInputStream(raw),
+                                      inflater)) {
+
+                                  raw = readLimited(in, MAX_FILE);
+
+                              } finally {
+                                  inflater.end();
+                              }
+                          }
+
+                          parseHwpRecords(raw, result);
+                      }
+                  }
+
+                  return result.toString();
+              }
+
+              private void parseHwpRecords(
+                  byte[] raw, StringBuilder result)
+                  throws IOException {
+
+                  int p = 0;
+
+                  while (p + 4 <= raw.length) {
+
+                      int record = uint32(raw, p);
+                      p += 4;
+
+                      int tag = record & 1023;
+                      int size = (record >>> 20) & 4095;
+
+                      if (size == 4095) {
+                          if (p + 4 > raw.length) break;
+
+                          size = uint32(raw, p);
+                          p += 4;
+                      }
+
+                      if (size < 0 || size > raw.length - p) {
+                          throw new IOException(
+                              "손상된 HWP 레코드입니다.");
+                      }
+
+                      if (tag == 67) {
+
+                          int end = p + size;
+
+                          for (int i = p; i + 1 < end;) {
+
+                              int ch = (raw[i] & 255)
+                                  | ((raw[i + 1] & 255) << 8);
+
+                              if (ch == 9) {
+                                  result.append('\t');
+                                  i += 16;
+
+                              } else if (ch == 10 || ch == 13) {
+                                  result.append('\n');
+                                  i += 2;
+
+                              } else if (
+                                  ch == 1 || ch == 2 || ch == 3
+                                  || ch == 4 || ch == 5 || ch == 6
+                                  || ch == 7 || ch == 8
+                                  || ch == 11 || ch == 12
+                                  || ch == 14 || ch == 15
+                                  || ch == 16 || ch == 17
+                                  || ch == 18 || ch == 21
+                                  || ch == 22 || ch == 23) {
+
+                                  i += 16;
+
+                              } else if (ch == 30 || ch == 31) {
+                                  result.append(' ');
+                                  i += 2;
+
+                              } else if (ch >= 32) {
+                                  result.append((char) ch);
+                                  i += 2;
+
+                              } else {
+                                  i += 2;
+                              }
+
+                              if (result.length() > MAX_TEXT) {
+                                  throw new IOException(
+                                      "문서 텍스트가 너무 큽니다.");
+                              }
+                          }
+                      }
+
+                      p += size;
+                  }
+              }
+
+              private String readHwpx(byte[] bytes)
+                  throws Exception {
+
+                  TreeMap<Integer, String> sections =
+                      new TreeMap<>();
+
+                  int total = 0;
+
+                  try (ZipInputStream zip =
+                      new ZipInputStream(
+                          new ByteArrayInputStream(bytes))) {
+
+                      ZipEntry entry;
+
+                      while ((entry = zip.getNextEntry()) != null) {
+
+                          String name = entry.getName();
+
+                          if (name.matches(
+                              "Contents/section[0-9]+\\.xml")) {
+
+                              byte[] xml = readLimited(
+                                  zip, MAX_FILE);
+
+                              XmlPullParser parser =
+                                  Xml.newPullParser();
+
+                              parser.setFeature(
+                                  XmlPullParser.FEATURE_PROCESS_NAMESPACES,
+                                  true);
+
+                              parser.setInput(
+                                  new ByteArrayInputStream(xml),
+                                  null);
+
+                              StringBuilder text =
+                                  new StringBuilder();
+
+                              int event = parser.getEventType();
+                              int textDepth = -1;
+
+                              while (event !=
+                                  XmlPullParser.END_DOCUMENT) {
+
+                                  if (event ==
+                                      XmlPullParser.START_TAG) {
+
+                                      String tag = parser.getName();
+
+                                      if ("t".equals(tag)) {
+                                          textDepth =
+                                              parser.getDepth();
+
+                                      } else if ("lineBreak".equals(tag)) {
+                                          text.append('\n');
+
+                                      } else if ("tab".equals(tag)) {
+                                          text.append('\t');
+                                      }
+
+                                  } else if (event ==
+                                      XmlPullParser.TEXT
+                                      && textDepth >= 0) {
+
+                                      text.append(parser.getText());
+
+                                  } else if (event ==
+                                      XmlPullParser.END_TAG) {
+
+                                      if ("t".equals(parser.getName())
+                                          && parser.getDepth() == textDepth) {
+
+                                          textDepth = -1;
+
+                                      } else if ("p".equals(
+                                          parser.getName())) {
+
+                                          text.append('\n');
+                                      }
+                                  }
+
+                                  if (text.length() + total > MAX_TEXT) {
+                                      throw new IOException(
+                                          "문서 텍스트가 너무 큽니다.");
+                                  }
+
+                                  event = parser.next();
+                              }
+
+                              int number = Integer.parseInt(
+                                  name.substring(
+                                      "Contents/section".length(),
+                                      name.length() - 4));
+
+                              total += text.length();
+
+                              sections.put(number, text.toString());
+                          }
+
+                          zip.closeEntry();
+                      }
+                  }
+
+                  if (sections.isEmpty()) {
+                      throw new IOException(
+                          "올바른 HWPX 문서가 아닙니다.");
+                  }
+
+                  StringBuilder result = new StringBuilder();
+
+                  for (String section : sections.values()) {
+                      result.append(section).append('\n');
+                  }
+
+                  return result.toString();
               }
           }
           EOF
@@ -298,6 +703,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-APK
+          name: Haks-Viewer-v0.2-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
