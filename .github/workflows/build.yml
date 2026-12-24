@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - uses: actions/checkout@v4
 
@@ -15,8 +17,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -58,6 +58,10 @@ jobs:
                   versionCode 1
                   versionName '0.1'
               }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
           }
           EOF
 
@@ -67,7 +71,8 @@ jobs:
                   android:label="Haks Viewer"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
                   android:allowBackup="false">
-                  <activity android:name=".MainActivity"
+                  <activity
+                      android:name=".MainActivity"
                       android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -92,6 +97,7 @@ jobs:
           import java.util.zip.*;
 
           public class MainActivity extends Activity {
+
               TextView document;
               int fontSize = 18;
 
@@ -102,6 +108,7 @@ jobs:
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(1);
                   root.setPadding(24, 32, 24, 24);
+                  root.setBackgroundColor(Color.WHITE);
 
                   TextView title = new TextView(this);
                   title.setText("Haks Viewer");
@@ -109,25 +116,38 @@ jobs:
                   title.setTextColor(Color.rgb(30,80,160));
                   root.addView(title);
 
+                  TextView subtitle = new TextView(this);
+                  subtitle.setText("한글 문서 뷰어");
+                  subtitle.setTextSize(14);
+                  root.addView(subtitle);
+
                   Button open = new Button(this);
                   open.setText("HWPX 문서 열기");
                   root.addView(open);
 
                   LinearLayout tools = new LinearLayout(this);
+
                   Button minus = new Button(this);
                   minus.setText("A-");
+
                   Button plus = new Button(this);
                   plus.setText("A+");
+
                   tools.addView(minus);
                   tools.addView(plus);
                   root.addView(tools);
 
                   ScrollView scroll = new ScrollView(this);
+
                   document = new TextView(this);
                   document.setTextSize(fontSize);
+                  document.setTextColor(Color.BLACK);
                   document.setTextIsSelectable(true);
+                  document.setPadding(12, 20, 12, 20);
                   document.setText("열람할 HWPX 문서를 선택하세요.");
+
                   scroll.addView(document);
+
                   root.addView(scroll,
                       new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -152,9 +172,15 @@ jobs:
               }
 
               @Override
-              protected void onActivityResult(int r, int c, Intent data) {
+              protected void onActivityResult(
+                  int r, int c, Intent data) {
+
                   super.onActivityResult(r, c, data);
-                  if (r != 100 || c != RESULT_OK || data == null) return;
+
+                  if (r != 100 || c != RESULT_OK
+                      || data == null || data.getData() == null) {
+                      return;
+                  }
 
                   document.setText("문서 읽는 중...");
 
@@ -162,36 +188,55 @@ jobs:
                       try {
                           StringBuilder text = new StringBuilder();
 
-                          try (InputStream in = getContentResolver()
+                          try (
+                              InputStream in = getContentResolver()
                                   .openInputStream(data.getData());
-                               ZipInputStream zip = new ZipInputStream(in)) {
-
+                              ZipInputStream zip = new ZipInputStream(in)
+                          ) {
                               ZipEntry entry;
+
                               while ((entry = zip.getNextEntry()) != null) {
+
                                   if (entry.getName().matches(
                                       "Contents/section[0-9]+\\.xml")) {
 
-                                      XmlPullParser parser = Xml.newPullParser();
+                                      XmlPullParser parser =
+                                          Xml.newPullParser();
+
                                       parser.setFeature(
                                           XmlPullParser.FEATURE_PROCESS_NAMESPACES,
-                                          true);
+                                          true
+                                      );
+
                                       parser.setInput(zip, null);
 
                                       int event = parser.getEventType();
-                                      while (event != XmlPullParser.END_DOCUMENT) {
-                                          if (event == XmlPullParser.START_TAG
+
+                                      while (event !=
+                                          XmlPullParser.END_DOCUMENT) {
+
+                                          if (event ==
+                                              XmlPullParser.START_TAG
                                               && "t".equals(parser.getName())) {
+
                                               text.append(parser.nextText());
-                                          } else if (
-                                              event == XmlPullParser.END_TAG
+
+                                          } else if (event ==
+                                              XmlPullParser.END_TAG
                                               && "p".equals(parser.getName())) {
+
                                               text.append("\n");
                                           }
-                                          if (text.length() > 2000000)
-                                              throw new IOException("문서가 너무 큽니다.");
+
+                                          if (text.length() > 2000000) {
+                                              throw new IOException(
+                                                  "문서가 너무 큽니다.");
+                                          }
+
                                           event = parser.next();
                                       }
                                   }
+
                                   zip.closeEntry();
                               }
                           }
@@ -200,12 +245,17 @@ jobs:
                               ? "지원되지 않는 문서이거나 텍스트가 없습니다."
                               : text.toString();
 
-                          runOnUiThread(() -> document.setText(result));
+                          runOnUiThread(() ->
+                              document.setText(result));
 
                       } catch (Exception e) {
-                          runOnUiThread(() -> document.setText(
-                              "문서를 열 수 없습니다. HWPX 파일을 확인하세요."));
+
+                          runOnUiThread(() ->
+                              document.setText(
+                                  "문서를 열 수 없습니다. HWPX 파일을 확인하세요."
+                              ));
                       }
+
                   }).start();
               }
           }
@@ -221,3 +271,4 @@ jobs:
         with:
           name: Haks-Viewer-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
