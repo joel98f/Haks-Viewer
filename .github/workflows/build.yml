@@ -49,8 +49,8 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 13
-                  versionName '0.9.1'
+                  versionCode 14
+                  versionName '0.9.2'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -100,7 +100,7 @@ jobs:
            void scan(Uri tree){try{Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));try(Cursor c=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){int n=0;while(c!=null&&c.moveToNext()&&n++<2000){if(supported(c.getString(1)))add(DocumentsContract.buildDocumentUriUsingTree(tree,c.getString(0)),false);}}home();}catch(Exception e){error(e);}}
            void add(Uri u,boolean open){String name=u.getLastPathSegment();long size=-1;try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){name=c.getString(0);if(!c.isNull(1))size=c.getLong(1);}}catch(Exception e){}if(name==null||!supported(name)){if(open)error(new IOException("HWP, HWPX, PDF, DOCX 파일을 선택하세요."));return;}for(int i=0;i<docs.length();i++){JSONObject o=docs.optJSONObject(i);if(u.toString().equals(o.optString("uri"))){if(open)open(o);return;}}JSONObject o=new JSONObject();put(o,"uri",u.toString());put(o,"name",name);put(o,"size",size);put(o,"time",0);docs.put(o);save();if(open)open(o);}
            void share(JSONObject o){Uri u=Uri.parse(o.optString("uri"));Intent i=new Intent(Intent.ACTION_SEND);String mime=getContentResolver().getType(u);i.setType(mime==null?"application/octet-stream":mime);i.putExtra(Intent.EXTRA_STREAM,u);i.addFlags(1);startActivity(Intent.createChooser(i,"원본 파일 공유"));}
-           void settings(){new AlertDialog.Builder(this).setTitle("Haks Viewer 설정").setItems(new String[]{"화면 테마","폴더에서 문서 찾기","화면 꺼짐 방지: "+(keep?"켜짐":"꺼짐"),"캐시 정리","앱 정보"},(d,w)->{if(w==0)new AlertDialog.Builder(this).setTitle("테마").setSingleChoiceItems(new String[]{"시스템 설정","라이트","다크"},mode,(a,b)->{mode=b;save();a.dismiss();home();}).show();else if(w==1)pick(true);else if(w==2){keep=!keep;save();}else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",0).show();}else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.9.1\n내장 한글 폰트(Noto KR)\nHWP/HWPX · DOCX · PDF 뷰어").setPositiveButton("확인",null).show();}).show();}
+           void settings(){new AlertDialog.Builder(this).setTitle("Haks Viewer 설정").setItems(new String[]{"화면 테마","폴더에서 문서 찾기","화면 꺼짐 방지: "+(keep?"켜짐":"꺼짐"),"캐시 정리","앱 정보"},(d,w)->{if(w==0)new AlertDialog.Builder(this).setTitle("테마").setSingleChoiceItems(new String[]{"시스템 설정","라이트","다크"},mode,(a,b)->{mode=b;save();a.dismiss();home();}).show();else if(w==1)pick(true);else if(w==2){keep=!keep;save();}else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",0).show();}else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.9.2\n내장 한글 폰트(Noto KR)\nPDF 슬라이드 · HWP/HWPX · DOCX").setPositiveButton("확인",null).show();}).show();}
            void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
            void storePosition(){if(!reading||current==null)return;if(pdf!=null)put(current,"page",page);else if(scroll!=null&&content!=null&&!body.isEmpty())put(current,"scroll",scroll.getScrollY());save();}
            void open(JSONObject o){storePosition();closePdf();token++;current=o;reading=true;body="";needle="";hit=-1;put(o,"time",System.currentTimeMillis());save();base();if(keep)getWindow().addFlags(128);LinearLayout h=row();h.addView(button("‹",card,blue,()->home()));weight(h,t(o.optString("name"),16,fg,true));h.addView(button("공유",card,blue,()->share(o)));root.addView(h);gap(root,10);Uri u=Uri.parse(o.optString("uri"));if(ext(o.optString("name")).equals("PDF")){openPdf(u);return;}if(Arrays.asList("DOCX","HWP","HWPX").contains(ext(o.optString("name")))){rich(u,o);return;}root.addView(button("사진 및 문서 보기",soft,blue,()->rich(u,o)));LinearLayout tools=row();weight(tools,button("A−",card,fg,()->{font=Math.max(10,font-2);content.setTextSize(font);save();}));weight(tools,button("A+",card,fg,()->{font=Math.min(40,font+2);content.setTextSize(font);save();}));weight(tools,button("본문 검색",card,blue,()->searchBody()));weight(tools,button("인쇄",card,blue,()->printText()));root.addView(tools);gap(root,8);scroll=new ScrollView(this);content=t("문서 읽는 중…",font,fg,false);content.setTextIsSelectable(true);content.setPadding(dp(16),dp(18),dp(16),dp(18));content.setBackground(shape(card,16));content.setLineSpacing(dp(4),1.1f);scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));int id=token;new Thread(()->{try{String s=ext(o.optString("name")).equals("HWP")?hwp(u):hwpx(u);if(s.trim().isEmpty())throw new IOException("본문 텍스트가 없습니다.");runOnUiThread(()->{if(id!=token)return;body=s;content.setText(s);scroll.post(()->{if(id==token)scroll.scrollTo(0,o.optInt("scroll"));});});}catch(Exception|LinkageError e){runOnUiThread(()->{if(id==token)content.setText("문서를 열 수 없습니다.\n"+e);});}}).start();}
@@ -144,8 +144,89 @@ jobs:
            String hwpx(Uri u)throws Exception{TreeMap<Integer,String> map=new TreeMap<>();long total=0;int count=0;try(InputStream in=getContentResolver().openInputStream(u);ZipInputStream z=new ZipInputStream(in)){ZipEntry e;while((e=z.getNextEntry())!=null){if(++count>10000)throw new IOException("항목 제한 초과");byte[] b=bytes(z,32000000);total+=b.length;if(total>100000000)throw new IOException("용량 제한 초과");if(e.getName().matches("Contents/section[0-9]+\\.xml")){XmlPullParser p=Xml.newPullParser();p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);p.setInput(new ByteArrayInputStream(b),null);StringBuilder s=new StringBuilder();boolean inside=false;for(int k=p.getEventType();k!=XmlPullParser.END_DOCUMENT;k=p.next()){if(k==XmlPullParser.START_TAG){if("t".equals(p.getName()))inside=true;else if("tab".equals(p.getName()))s.append('\t');else if("lineBreak".equals(p.getName()))s.append('\n');}else if(k==XmlPullParser.TEXT&&inside)s.append(p.getText());else if(k==XmlPullParser.END_TAG){if("t".equals(p.getName()))inside=false;else if("p".equals(p.getName()))s.append('\n');}if(s.length()>2000000)throw new IOException("본문 제한 초과");}map.put(Integer.parseInt(e.getName().replaceAll("[^0-9]","")),s.toString());}}}StringBuilder s=new StringBuilder();for(String v:map.values()){s.append(v);if(s.length()>2000000)throw new IOException("본문 제한 초과");}return s.toString();}
            String hwp(Uri u)throws Exception{byte[] file;try(InputStream in=getContentResolver().openInputStream(u)){file=bytes(in,32000000);}try(POIFSFileSystem fs=new POIFSFileSystem(new ByteArrayInputStream(file))){DirectoryNode r=fs.getRoot();byte[] h;try(DocumentInputStream in=r.createDocumentInputStream("FileHeader")){h=bytes(in,4096);}if(h.length<40||!new String(h,0,17,java.nio.charset.StandardCharsets.US_ASCII).equals("HWP Document File"))throw new IOException("HWP 5.x 형식이 아닙니다.");int flags=ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN).getInt(36);if((flags&6)!=0)throw new IOException("암호화 또는 배포용 문서");DirectoryEntry dir=(DirectoryEntry)r.getEntry("BodyText");ArrayList<String> names=new ArrayList<>();Iterator<Entry> it=dir.getEntries();while(it.hasNext()){String n=it.next().getName();if(n.matches("Section[0-9]+"))names.add(n);}names.sort(Comparator.comparingInt(n->Integer.parseInt(n.substring(7))));StringBuilder s=new StringBuilder();for(String n:names){byte[] b;try(DocumentInputStream in=new DocumentInputStream((DocumentEntry)dir.getEntry(n))){b=bytes(in,32000000);}if((flags&1)!=0){Inflater f=new Inflater(true);try(InflaterInputStream in=new InflaterInputStream(new ByteArrayInputStream(b),f)){b=bytes(in,32000000);}finally{f.end();}}ByteBuffer p=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);while(p.remaining()>=4){int v=p.getInt(),tag=v&1023,len=v>>>20;if(len==4095){if(p.remaining()<4)throw new IOException("레코드 오류");len=p.getInt();}if(len<0||len>p.remaining())throw new IOException("레코드 오류");int end=p.position()+len;if(tag==67)while(p.position()+2<=end){char c=p.getChar();if(c>=32)s.append(c);else if(c==13||c==10)s.append('\n');else if(c==30||c==31)s.append(' ');else if(c==9){s.append('\t');p.position(Math.min(end,p.position()+14));}else if(c>=1&&c<=23&&c!=10&&c!=13)p.position(Math.min(end,p.position()+14));if(s.length()>2000000)throw new IOException("본문 제한 초과");}p.position(end);}}return s.toString();}}
            void openPdf(Uri u){int id=token;TextView loading=t("PDF 읽는 중…",16,fg,false);root.addView(loading);new Thread(()->{File f=null;try{f=File.createTempFile("haks-",".pdf",getCacheDir());try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(f)){byte[] b=new byte[16384];long total=0;int n;while((n=in.read(b))!=-1){total+=n;if(total>200000000)throw new IOException("PDF 용량 제한 초과");out.write(b,0,n);}}File ready=f;runOnUiThread(()->{if(id!=token){ready.delete();return;}try{temp=ready;ParcelFileDescriptor fd=ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY);try{pdf=new PdfRenderer(fd);}catch(Exception e){fd.close();throw e;}root.removeView(loading);pdfUI();}catch(Exception e){closePdf();loading.setText("PDF 오류: "+e);}});}catch(Exception e){if(f!=null)f.delete();runOnUiThread(()->{if(id!=token)loading.setText("PDF 오류: "+e);});}}).start();}
-           void pdfUI(){page=Math.max(0,Math.min(current.optInt("page"),pdf.getPageCount()-1));zoom=1;LinearLayout tools=row();weight(tools,button("−",card,fg,()->{zoom=Math.max(.7f,zoom-.25f);render();}));weight(tools,button("+",card,fg,()->{zoom=Math.min(3,zoom+.25f);render();}));weight(tools,button("맞춤",card,blue,()->{zoom=1;render();}));root.addView(tools);scroll=new ScrollView(this);HorizontalScrollView hs=new HorizontalScrollView(this);image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_XY);hs.addView(image);scroll.addView(hs);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));ScaleGestureDetector detector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){zoom=Math.max(.7f,Math.min(3,zoom*d.getScaleFactor()));return true;}public void onScaleEnd(ScaleGestureDetector d){render();}});image.setOnTouchListener((v,e)->{detector.onTouchEvent(e);if(e.getPointerCount()>1||detector.isInProgress()){v.getParent().requestDisallowInterceptTouchEvent(true);return true;}return true;});LinearLayout nav=row();nav.addView(button("‹ 이전",card,blue,()->{if(page>0){page--;render();scroll.scrollTo(0,0);}}));pageLabel=t("",15,fg,true);pageLabel.setGravity(17);weight(nav,pageLabel);pageLabel.setOnClickListener(v->{EditText e=new EditText(this);e.setInputType(2);new AlertDialog.Builder(this).setTitle("페이지 이동").setView(e).setPositiveButton("이동",(d,w)->{try{int p=Integer.parseInt(e.getText().toString())-1;if(p>=0&&p<pdf.getPageCount()){page=p;render();}}catch(Exception ex){}}).show();});nav.addView(button("다음 ›",card,blue,()->{if(page+1<pdf.getPageCount()){page++;render();scroll.scrollTo(0,0);}}));root.addView(nav);render();}
-           void render(){if(pdf==null)return;try(PdfRenderer.Page p=pdf.openPage(page)){int w=Math.max(1,Math.min(2400,(int)((getResources().getDisplayMetrics().widthPixels-dp(36))*zoom)));int h=Math.max(1,(int)((double)w*p.getHeight()/p.getWidth()));if(h>4000){w=Math.max(1,(int)((double)w*4000/h));h=4000;}Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);b.eraseColor(-1);p.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);image.setImageBitmap(b);if(bitmap!=null)bitmap.recycle();bitmap=b;image.setLayoutParams(new android.widget.FrameLayout.LayoutParams(w,h));pageLabel.setText((page+1)+" / "+pdf.getPageCount());put(current,"page",page);save();}catch(Exception e){error(e);}}
+           void pdfUI(){
+            page=Math.max(0,Math.min(current.optInt("page"),pdf.getPageCount()-1));
+            zoom=1;
+            LinearLayout tools=row();
+            weight(tools,button("−",card,fg,()->{zoom=Math.max(.7f,zoom-.25f);render(0);}));
+            weight(tools,button("+",card,fg,()->{zoom=Math.min(3,zoom+.25f);render(0);}));
+            weight(tools,button("맞춤",card,blue,()->{zoom=1;render(0);}));
+            root.addView(tools);
+            scroll=new ScrollView(this);
+            final HorizontalScrollView hs=new HorizontalScrollView(this);
+            image=new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.FIT_XY);
+            hs.addView(image);
+            scroll.addView(hs);
+            root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            ScaleGestureDetector detector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+             public boolean onScale(ScaleGestureDetector d){zoom=Math.max(.7f,Math.min(3,zoom*d.getScaleFactor()));return true;}
+             public void onScaleEnd(ScaleGestureDetector d){render(0);}
+            });
+            GestureDetector swipe=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+             public boolean onFling(MotionEvent e1,MotionEvent e2,float vx,float vy){
+              if(e1==null||e2==null||zoom>1.05f)return false;
+              float dx=e2.getX()-e1.getX(),dy=e2.getY()-e1.getY();
+              if(Math.abs(dx)>dp(60)&&Math.abs(dx)>Math.abs(dy)*1.3f){
+               if(dx<0&&page+1<pdf.getPageCount()){page++;render(1);scroll.scrollTo(0,0);hs.scrollTo(0,0);return true;}
+               if(dx>0&&page>0){page--;render(-1);scroll.scrollTo(0,0);hs.scrollTo(0,0);return true;}
+              }
+              return false;
+             }
+            });
+            image.setOnTouchListener((v,e)->{
+             detector.onTouchEvent(e);
+             swipe.onTouchEvent(e);
+             if(e.getPointerCount()>1||detector.isInProgress()){
+              v.getParent().requestDisallowInterceptTouchEvent(true);
+              scroll.requestDisallowInterceptTouchEvent(true);
+              return true;
+             }
+             return false;
+            });
+            LinearLayout nav=row();
+            nav.addView(button("‹ 이전",card,blue,()->{if(page>0){page--;render(-1);scroll.scrollTo(0,0);hs.scrollTo(0,0);}}));
+            pageLabel=t("",15,fg,true);
+            pageLabel.setGravity(17);
+            weight(nav,pageLabel);
+            pageLabel.setOnClickListener(v->{
+             EditText e=new EditText(this);e.setInputType(2);
+             new AlertDialog.Builder(this).setTitle("페이지 이동").setView(e).setPositiveButton("이동",(d,w)->{
+              try{int p=Integer.parseInt(e.getText().toString())-1;if(p>=0&&p<pdf.getPageCount()){page=p;render(0);}}catch(Exception ex){}
+             }).show();
+            });
+            nav.addView(button("다음 ›",card,blue,()->{if(page+1<pdf.getPageCount()){page++;render(1);scroll.scrollTo(0,0);hs.scrollTo(0,0);}}));
+            root.addView(nav);
+            render(0);
+           }
+           void render(){render(0);}
+           void render(int dir){
+            if(pdf==null)return;
+            try(PdfRenderer.Page p=pdf.openPage(page)){
+             int w=Math.max(1,Math.min(2400,(int)((getResources().getDisplayMetrics().widthPixels-dp(36))*zoom)));
+             int h=Math.max(1,(int)((double)w*p.getHeight()/p.getWidth()));
+             if(h>4000){w=Math.max(1,(int)((double)w*4000/h));h=4000;}
+             Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+             b.eraseColor(-1);
+             p.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+             image.setImageBitmap(b);
+             if(bitmap!=null)bitmap.recycle();
+             bitmap=b;
+             image.setLayoutParams(new android.widget.FrameLayout.LayoutParams(w,h));
+             if(dir!=0){
+              float startX=dir>0?dp(80):-dp(80);
+              image.setTranslationX(startX);
+              image.setAlpha(0.35f);
+              image.animate().translationX(0f).alpha(1f).setDuration(180).start();
+             }else{
+              image.setTranslationX(0f);
+              image.setAlpha(1f);
+             }
+             pageLabel.setText((page+1)+" / "+pdf.getPageCount());
+             put(current,"page",page);
+             save();
+            }catch(Exception e){error(e);}
+           }
            void closePdf(){if(image!=null)image.setImageDrawable(null);image=null;if(bitmap!=null){bitmap.recycle();bitmap=null;}if(pdf!=null){pdf.close();pdf=null;}if(temp!=null){temp.delete();temp=null;}}
            public void onBackPressed(){if(reading||fav){fav=false;home();}else super.onBackPressed();}protected void onPause(){storePosition();super.onPause();}protected void onDestroy(){token++;closePdf();super.onDestroy();}
           }
@@ -155,7 +236,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.9.1-APK
+          name: Haks-Viewer-v0.9.2-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
