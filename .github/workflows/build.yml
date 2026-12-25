@@ -61,8 +61,19 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 17
-                  versionName '0.9.5'
+                  versionCode 18
+                  versionName '0.10.0'
+              }
+              signingConfigs {
+                  debug {
+                      def ks = System.getenv('KEYSTORE_FILE')
+                      if (ks) {
+                          storeFile file(ks)
+                          storePassword System.getenv('KEYSTORE_PASSWORD')
+                          keyAlias System.getenv('KEY_ALIAS')
+                          keyPassword System.getenv('KEY_PASSWORD')
+                      }
+                  }
               }
               compileOptions {
                   encoding 'UTF-8'
@@ -118,7 +129,7 @@ jobs:
 
           public class MainActivity extends Activity {
             int blue=0xff2458d8,bg,card,fg,muted,soft,mode=0,token=0,page=0;
-            boolean dark,fav,reading,keep=true,sortName=false;
+            boolean dark,fav,reading,keep=true,sortName=false,night,webReady;
             String filter="전체",query="";
             SharedPreferences prefs;
             JSONArray docs=new JSONArray();
@@ -138,12 +149,13 @@ jobs:
               prefs=getSharedPreferences("haks",0);
               mode=prefs.getInt("theme",0);
               keep=prefs.getBoolean("keep",true);
+              night=prefs.getBoolean("night",false);
               try{docs=new JSONArray(prefs.getString("files","[]"));}catch(Exception e){}
               uiFont=Typeface.createFromAsset(getAssets(),"fonts/NotoSansKR-Regular.otf");
               home();
               if(Intent.ACTION_VIEW.equals(getIntent().getAction())&&getIntent().getData()!=null)add(getIntent().getData(),true);
             }
-            void save(){prefs.edit().putString("files",docs.toString()).putInt("theme",mode).putBoolean("keep",keep).apply();}
+            void save(){prefs.edit().putString("files",docs.toString()).putInt("theme",mode).putBoolean("keep",keep).putBoolean("night",night).apply();}
             void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){}}
 
             // ---------- 공통 UI ----------
@@ -256,7 +268,7 @@ jobs:
                 else if(w==1)pick(true);
                 else if(w==2){keep=!keep;save();}
                 else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",Toast.LENGTH_SHORT).show();}
-                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.9.5\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
+                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.0\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
               }).show();
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
@@ -265,7 +277,7 @@ jobs:
             void storePosition(){
               if(!reading||current==null)return;
               if(pdf!=null)put(current,"page",page);
-              else if(web!=null&&web.getScrollY()>0)put(current,"scroll",web.getScrollY());
+              else if(web!=null&&webReady)put(current,"scroll",web.getScrollY());
               save();
             }
             void open(JSONObject o){
@@ -283,8 +295,11 @@ jobs:
               s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);s.setTextZoom(100);
               LinearLayout tools=row();
               weight(tools,button("검색",card,blue,()->{EditText e=new EditText(this);new AlertDialog.Builder(this).setTitle("본문 검색").setView(e).setPositiveButton("찾기",(d,i)->w.findAllAsync(e.getText().toString())).show();}));
-              weight(tools,button("다음 결과",card,blue,()->w.findNext(true)));
-              weight(tools,button("인쇄 / PDF",card,blue,()->((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),null)));
+              weight(tools,button("다음",card,blue,()->w.findNext(true)));
+              weight(tools,button("북마크",card,blue,()->bookmarks()));
+              weight(tools,button(night?"주간":"야간",card,blue,()->toggleNight()));
+              weight(tools,button("인쇄",card,blue,()->((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),null)));
+              applyNight(w);
               root.addView(tools);root.addView(w,new LinearLayout.LayoutParams(-1,0,1));
               final int saved=o.optInt("scroll");
               w.loadDataWithBaseURL("file:///android_asset/","<p>문서 읽는 중…</p>","text/html","UTF-8",null);
@@ -293,17 +308,77 @@ jobs:
                 try{
                   String type=ext(o.optString("name"));
                   result=type.equals("DOCX")?new Docx(unzip(u)).html():koreanPages(u,type);
+                  if(night)result=result.replace("</head>","<style>@media screen{img{filter:invert(1) hue-rotate(180deg)}}</style></head>");
                 }catch(Exception|LinkageError|OutOfMemoryError e){ok=false;result="<meta charset='utf-8'><p>문서를 열 수 없습니다.<br>"+esc(e.toString())+"</p>";}
                 final String html=result;final boolean good=ok;
                 runOnUiThread(()->{
                   if(id!=token)return;
                   w.setWebViewClient(new WebViewClient(){
-                    @Override public void onPageFinished(WebView v,String url){if(good&&saved>0)v.postDelayed(()->{if(id==token)v.scrollTo(0,saved);},350);}
-                    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+                    @Override public void onPageFinished(WebView v,String url){
+                      if(good)v.postDelayed(()->{if(id==token){if(saved>0)v.scrollTo(0,saved);webReady=true;}},350);
+                    }
+                    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){openLink(r.getUrl());return true;}
                   });
                   w.loadDataWithBaseURL("file:///android_asset/",html,"text/html","UTF-8",null);
                 });
               }).start();
+            }
+
+            // ---------- 링크 ----------
+            boolean safeLink(String s){return s.matches("(?i)(https?://|mailto:).*");}
+            void openLink(Uri link){
+              if(!safeLink(link.toString()))return;
+              new AlertDialog.Builder(this).setTitle("외부 링크 열기").setMessage(link.toString()).setNegativeButton("취소",null).setPositiveButton("열기",(d,w)->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,link));}
+                catch(ActivityNotFoundException e){Toast.makeText(this,"링크를 열 수 있는 앱이 없습니다.",Toast.LENGTH_SHORT).show();}
+              }).show();
+            }
+
+            // ---------- 북마크 ----------
+            void bookmarks(){
+              if(current==null)return;
+              JSONArray found=current.optJSONArray("marks");
+              if(found==null){found=new JSONArray();put(current,"marks",found);}
+              final JSONArray marks=found;
+              String[] names=new String[marks.length()];
+              for(int i=0;i<names.length;i++)names[i]=marks.optJSONObject(i).optString("name");
+              AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("북마크").setPositiveButton("현재 위치 추가",(d,w)->addMark(marks)).setNegativeButton("닫기",null);
+              if(names.length==0)b.setMessage("저장된 북마크가 없습니다.");
+              else{
+                b.setItems(names,(d,i)->goMark(marks.optJSONObject(i)));
+                b.setNeutralButton("삭제",(d,w)->new AlertDialog.Builder(this).setTitle("삭제할 북마크").setItems(names,(x,i)->{marks.remove(i);save();}).show());
+              }
+              b.show();
+            }
+            void addMark(JSONArray marks){
+              if(pdf==null&&(web==null||!webReady)){Toast.makeText(this,"문서를 읽는 중입니다.",Toast.LENGTH_SHORT).show();return;}
+              JSONObject m=new JSONObject();
+              String title;
+              if(pdf!=null){put(m,"page",page);title=(page+1)+"쪽";}
+              else{
+                float h=web.getContentHeight()*web.getScale(),pos=h>0?web.getScrollY()/h:0;
+                put(m,"pos",pos);title="위치 "+Math.round(pos*100)+"%";
+              }
+              EditText e=new EditText(this);e.setSingleLine();e.setText(title);
+              new AlertDialog.Builder(this).setTitle("북마크 이름").setView(e).setNegativeButton("취소",null).setPositiveButton("저장",(d,w)->{put(m,"name",e.getText().toString());marks.put(m);save();}).show();
+            }
+            void goMark(JSONObject m){
+              if(pdf!=null&&pageView!=null)pageView.jump(m.optInt("page"));
+              else if(web!=null&&webReady)web.scrollTo(0,(int)(m.optDouble("pos")*web.getContentHeight()*web.getScale()));
+            }
+
+            // ---------- 야간 읽기 ----------
+            void toggleNight(){night=!night;save();if(current!=null)open(current);}
+            void applyNight(View v){
+              if(!night)return;
+              // 밝기만 반전하고 색상 계열(빨강, 노랑 등)은 유지
+              Paint p=new Paint();
+              p.setColorFilter(new ColorMatrixColorFilter(new float[]{
+                .505f,-1.258f,-.127f,0,242,
+                -.375f,-.378f,-.127f,0,242,
+                -.375f,-1.258f,.753f,0,242,
+                0,0,0,1,0}));
+              v.setLayerType(View.LAYER_TYPE_HARDWARE,p);
             }
 
             // ---------- 글꼴 ----------
@@ -380,7 +455,9 @@ jobs:
             // ---------- DOCX ----------
             class Docx {
               final Map<String,byte[]> data;
-              final Map<String,String> rel=new HashMap<>(),theme=new HashMap<>();
+              final Map<String,String> rel=new HashMap<>(),theme=new HashMap<>(),links=new HashMap<>();
+              final StringBuilder instr=new StringBuilder();
+              String fieldUrl="";
               final Map<String,Node> styles=new HashMap<>(),nums=new HashMap<>(),abs=new HashMap<>();
               final Map<String,int[]> counters=new HashMap<>();
               String defaultPara="",defaultTable="";
@@ -395,7 +472,8 @@ jobs:
                 if(d.containsKey("word/_rels/document.xml.rels"))
                   for(Node n:kids(xml(d.get("word/_rels/document.xml.rels")).getDocumentElement(),"Relationship")){
                     String target=attr(n,"Target");
-                    if(!"External".equals(attr(n,"TargetMode")))rel.put(attr(n,"Id"),target.startsWith("/")?target.substring(1):"word/"+target);
+                    if("External".equals(attr(n,"TargetMode"))){if(safeLink(target))links.put(attr(n,"Id"),target);}
+                    else rel.put(attr(n,"Id"),target.startsWith("/")?target.substring(1):"word/"+target);
                   }
                 if(d.containsKey("word/styles.xml")){
                   Node r=xml(d.get("word/styles.xml")).getDocumentElement(),dd=child(r,"docDefaults");
@@ -613,6 +691,15 @@ jobs:
                 String k=n.getLocalName();
                 if(k==null||k.equals("pPr")||k.equals("del")||k.equals("moveFrom"))return;
                 if(k.equals("r")){run(n,base,o);return;}
+                String url="";
+                if(k.equals("hyperlink"))url=links.getOrDefault(attr(n,"id"),"");
+                if(k.equals("fldSimple"))url=fieldLink(attr(n,"instr"));
+                if(!url.isEmpty()){
+                  StringBuilder x=new StringBuilder();
+                  for(Node c=n.getFirstChild();c!=null;c=c.getNextSibling())inline(c,base,x);
+                  o.append("<a href=\"").append(esc(url)).append("\">").append(x).append("</a>");
+                  return;
+                }
                 for(Node c=n.getFirstChild();c!=null;c=c.getNextSibling())inline(c,base,o);
               }
               void run(Node r,Map<String,String> base,StringBuilder o){
@@ -623,12 +710,21 @@ jobs:
                 if("1".equals(m.get("vanish")))return;
                 StringBuilder x=new StringBuilder();
                 for(Node c=r.getFirstChild();c!=null;c=c.getNextSibling())content(c,m,x);
-                if(x.length()>0)o.append("<span style=\"").append(runCss(m)).append("\">").append(x).append("</span>");
+                if(x.length()==0)return;
+                if(!fieldUrl.isEmpty())o.append("<a href=\"").append(esc(fieldUrl)).append("\">");
+                o.append("<span style=\"").append(runCss(m)).append("\">").append(x).append("</span>");
+                if(!fieldUrl.isEmpty())o.append("</a>");
               }
               void content(Node c,Map<String,String> m,StringBuilder o){
                 String k=c.getLocalName();
                 if(k==null)return;
                 if(k.equals("t"))o.append(text(c.getTextContent(),m));
+                else if(k.equals("instrText"))instr.append(c.getTextContent());
+                else if(k.equals("fldChar")){
+                  String type=attr(c,"fldCharType");
+                  if(type.equals("begin"))instr.setLength(0);
+                  fieldUrl=type.equals("separate")?fieldLink(instr.toString()):"";
+                }
                 else if(k.equals("tab"))o.append("<span style='display:inline-block;width:36pt'></span>");
                 else if(k.equals("br")){if(!"page".equals(attr(c,"type"))&&!"column".equals(attr(c,"type")))o.append("<br>");}
                 else if(k.equals("cr"))o.append("<br>");
@@ -672,6 +768,11 @@ jobs:
                   else style+="display:block;margin:0 "+(align.equals("right")?"0 0 auto":align.equals("center")?"auto":"auto 0 0")+";";
                 }
                 o.append(image.replace("<img ","<img style='"+style+"' "));
+              }
+
+              String fieldLink(String code){
+                java.util.regex.Matcher m=java.util.regex.Pattern.compile("^\\s*HYPERLINK\\s+\"([^\"]+)\"").matcher(code);
+                return m.find()&&safeLink(m.group(1))?m.group(1):"";
               }
 
               Node level(String numId,String ilvl){
@@ -1015,6 +1116,9 @@ jobs:
               weight(tools,button("−",card,fg,()->view.zoomButton(-.25f)));
               weight(tools,button("+",card,fg,()->view.zoomButton(.25f)));
               weight(tools,button("맞춤",card,blue,()->view.zoomButton(1-view.zoom)));
+              weight(tools,button("북마크",card,blue,()->bookmarks()));
+              weight(tools,button(night?"주간":"야간",card,blue,()->toggleNight()));
+              applyNight(view);
               root.addView(tools);
               root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
               LinearLayout nav=row();
@@ -1161,6 +1265,7 @@ jobs:
             // ---------- 수명 주기 ----------
             void closeViewers(){
               if(web!=null){if(web.getParent()!=null)((ViewGroup)web.getParent()).removeView(web);web.destroy();web=null;}
+              webReady=false;
               if(pageView!=null){pageView.release();pageView=null;}
               pdf=null;
               if(temp!=null){temp.delete();temp=null;}
@@ -1170,7 +1275,21 @@ jobs:
             @Override protected void onDestroy(){token++;closeViewers();super.onDestroy();}
           }
           EOF
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -di > "$RUNNER_TEMP/haks.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/haks.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret is missing. Using a temporary debug key; updates will not install over the previous APK."
+          fi
       - name: Build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --no-daemon
       - name: Verify fonts in APK
         run: |
@@ -1181,7 +1300,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.9.5-APK
+          name: Haks-Viewer-v0.10.0-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
