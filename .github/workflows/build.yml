@@ -61,8 +61,8 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 15
-                  versionName '0.9.3'
+                  versionCode 16
+                  versionName '0.9.4'
               }
               compileOptions {
                   encoding 'UTF-8'
@@ -257,7 +257,7 @@ jobs:
                 else if(w==1)pick(true);
                 else if(w==2){keep=!keep;save();}
                 else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",Toast.LENGTH_SHORT).show();}
-                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.9.3\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
+                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.9.4\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
               }).show();
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
@@ -430,13 +430,13 @@ jobs:
 
               String html()throws IOException{
                 StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=");
-                out.append(Math.round(pw*4/3)+16).append("'><style>").append(fontCss())
-                  .append("html{background:#e5e7eb}body{margin:0;padding:8px;color:#000;font-family:'HaksSans',sans-serif;font-size:10pt;-webkit-text-size-adjust:100%}")
-                  .append(".sheet{box-sizing:border-box;background:#fff;margin:0 auto 12px;width:").append(pw).append("pt;min-height:").append(ph).append("pt;padding:").append(mt).append("pt ").append(mr).append("pt ").append(mb).append("pt ").append(ml).append("pt}")
+                out.append(Math.round(pw*4/3)).append("'><style>").append(fontCss())
+                  .append("html{background:#fff}body{margin:0;color:#000;font-family:'HaksSans',sans-serif;font-size:10pt;-webkit-text-size-adjust:100%}")
+                  .append(".sheet{box-sizing:border-box;background:#fff;margin:0 auto;width:").append(pw).append("pt;padding:").append(mt).append("pt ").append(mr).append("pt ").append(mb).append("pt ").append(ml).append("pt}")
                   .append(".p{margin:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative}")
                   .append("table{border-collapse:collapse;table-layout:fixed;max-width:100%}td{vertical-align:top;overflow:hidden}img{max-width:100%;height:auto;vertical-align:bottom}")
                   .append("@page{size:").append(pw).append("pt ").append(ph).append("pt;margin:").append(mt).append("pt ").append(mr).append("pt ").append(mb).append("pt ").append(ml).append("pt}")
-                  .append("@media print{html{background:#fff}body{padding:0}.sheet{width:auto;min-height:0;padding:0;margin:0;break-after:page}.sheet:last-child{break-after:auto}}")
+                  .append("@media print{.sheet{width:auto;padding:0;margin:0}.brk{break-after:page}}")
                   .append("</style></head><body>");
                 StringBuilder sheet=new StringBuilder();
                 List<Node> blocks=new ArrayList<>();collect(body,blocks);
@@ -449,9 +449,9 @@ jobs:
                     Node sp=child(pp,"sectPr");
                     after=br==2||(sp!=null&&!"continuous".equals(val(sp,"type")));
                   }
-                  if(before&&sheet.length()>0){out.append("<section class='sheet'>").append(sheet).append("</section>");sheet.setLength(0);}
+                  if(before&&sheet.length()>0)sheet.append("<div class='brk'></div>");
                   sheet.append("p".equals(n.getLocalName())?paragraph(n,null,null):table(n));
-                  if(after){out.append("<section class='sheet'>").append(sheet).append("</section>");sheet.setLength(0);}
+                  if(after)sheet.append("<div class='brk'></div>");
                   if(out.length()+sheet.length()>40000000)throw new IOException("문서 용량 제한 초과");
                 }
                 if(sheet.length()>0)out.append("<section class='sheet'>").append(sheet).append("</section>");
@@ -820,8 +820,9 @@ jobs:
             String pageStart(){return "<section class='sheet'>";}
             String pageEnd(){return "</section>";}
             String koreanPages(Uri u,String type)throws Exception{
-              StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=794'><style>"+fontCss()+"html{background:#e5e7eb}body{margin:0;font-family:'HaksSerif',serif;color:#222;font-size:10pt;line-height:1.6}.sheet{box-sizing:border-box;width:774px;min-height:1095px;margin:10px auto;padding:76px;background:#fff}.p{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:1em}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td{border:1px solid #777;padding:4px;vertical-align:top}@media print{html{background:#fff}.sheet{margin:0;width:auto;min-height:0;padding:0;break-after:page}}</style></head><body>");
-              out.append(type.equals("HWP")?hwpPages(u):hwpxPages(u));
+              StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=774'><style>"+fontCss()+"html{background:#fff}body{margin:0;font-family:'HaksSerif',serif;color:#222;font-size:10pt;line-height:1.6}.sheet{box-sizing:border-box;width:774px;margin:0 auto;padding:76px;background:#fff}.p{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:1em}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td{border:1px solid #777;padding:4px;vertical-align:top}@media print{.sheet{margin:0;width:auto;padding:0}.brk{break-after:page}}</style></head><body>");
+              String pages=type.equals("HWP")?hwpPages(u):hwpxPages(u);
+              out.append(pages.replace(pageEnd()+pageStart(),"<div class='brk'></div>"));
               return out.append("</body></html>").toString();
             }
             byte[] hwpStream(DirectoryEntry d,String name,boolean compressed)throws Exception{
@@ -1138,7 +1139,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.9.3-APK
+          name: Haks-Viewer-v0.9.4-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
