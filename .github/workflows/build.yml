@@ -109,7 +109,6 @@ jobs:
           import java.util.*;
           import java.util.zip.*;
 
-          /** HWP 5.x 를 저장된 줄 배치·개체 좌표대로 HTML 로 그린다. 1 HWPUNIT = 1/100 pt */
           public class HwpRenderer {
             static class Rec { int tag,level; byte[] d; List<Rec> kids=new ArrayList<>(); }
             static final float[] MM={.1f,.12f,.15f,.2f,.25f,.3f,.4f,.5f,.6f,.7f,1f,1.5f,2f,3f,4f,5f};
@@ -120,10 +119,10 @@ jobs:
             final List<StringBuilder> panels=new ArrayList<>();
             int pageW=59528,pageH=84188,ml=4252,mr=4252,mt=2835,mb=2835,columns=1,colGap=0,colW,bodyH;
             int textCol=0,objCol=0,lastY=-1;
-            boolean split; // 가로 2단: 반으로 나눠 보기
-            final Set<StringBuilder> pictured=new HashSet<>(); // 큰 그림이 있는 면
-            final Map<Integer,Integer> cursor=new HashMap<>();   // 단별 다음 배치 위치
-            final Map<Integer,Integer> objectEnd=new HashMap<>(); // 자리차지 개체의 아래 끝
+            boolean split;
+            final Set<StringBuilder> pictured=new HashSet<>();
+            final Map<Integer,Integer> cursor=new HashMap<>();
+            final Map<Integer,Integer> objectEnd=new HashMap<>();
 
             public HwpRenderer(Map<String,byte[]> files)throws IOException{
               this.files=files;
@@ -1586,6 +1585,18 @@ jobs:
             @Override protected void onDestroy(){token++;closeViewers();super.onDestroy();}
           }
           EOF
+      - name: Patch Docx table generic
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("app/src/main/java/com/haks/viewer/MainActivity.java")
+          s = p.read_text(encoding="utf-8")
+          fixed = "List" + chr(60) + "Map" + chr(60) + "Integer,Node" + chr(62) + chr(62) + " at=new ArrayList" + chr(60) + chr(62) + "();"
+          s = re.sub(r"List>\s*at=new ArrayList<>\(\);", fixed, s)
+          p.write_text(s, encoding="utf-8")
+          PY
+          grep -n "at=new ArrayList" app/src/main/java/com/haks/viewer/MainActivity.java
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
