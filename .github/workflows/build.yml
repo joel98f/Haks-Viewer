@@ -231,7 +231,6 @@ jobs:
               if(c.d.length<4)return "";
               return ""+(char)c.d[3]+(char)c.d[2]+(char)c.d[1]+(char)c.d[0];
             }
-            // 반 접이 4면: 표지(오른쪽 면의 큰 그림)를 맨 앞으로
             void booklet(){
               if(!split||panels.size()!=4)return;
               boolean outerLast=pictured.contains(panels.get(3)),outerFirst=pictured.contains(panels.get(1));
@@ -245,7 +244,6 @@ jobs:
               return panels.get(Math.min(col,panels.size()-1));
             }
 
-            // ---------- 문단 ----------
             static class Ctrl { Rec rec; int prop,vOff,hOff,w,h,ml,mr,mt,mb; boolean floating(){return (prop&1)==0;} int wrap(){return (prop>>>21)&7;} }
             List<Ctrl> objects(Rec p){
               List<Ctrl> a=new ArrayList<>();
@@ -271,7 +269,6 @@ jobs:
               if((breaks&4)!=0&&!panels.isEmpty()){textCol=(textCol/columns+1)*columns;objCol=textCol;lastY=-1;}
               else if((breaks&8)!=0&&!panels.isEmpty()){textCol++;objCol=Math.max(objCol,textCol);lastY=-1;}
               List<Ctrl> objects=objects(p);
-              // 1) 자리차지(위아래) 개체: 현재 단에 쌓고, 넘치면 다음 단
               for(Ctrl c:objects)if(c.floating()&&c.wrap()==1&&((c.prop>>>3)&3)==2){
                 objCol=Math.max(objCol,textCol);
                 int y=cursor.getOrDefault(objCol,0),top=y+c.mt+Math.max(0,c.vOff);
@@ -281,7 +278,6 @@ jobs:
                 int end=top+c.h+c.mb;
                 cursor.put(objCol,end);objectEnd.put(objCol,end);
               }
-              // 2) 글줄
               int anchorCol=textCol,anchorY=cursor.getOrDefault(textCol,0);
               for(int i=0;i<segs.length;i++){
                 int y=segs[i][1],snap=-1,best=600;
@@ -296,7 +292,6 @@ jobs:
                 cursor.put(textCol,Math.max(cursor.getOrDefault(textCol,0),y+segs[i][2]+Math.max(0,segs[i][5])));
                 if(i==0){anchorCol=textCol;anchorY=y;}
               }
-              // 3) 어울림·글 앞뒤 개체
               for(Ctrl c:objects)if(c.floating()&&!(c.wrap()==1&&((c.prop>>>3)&3)==2)){
                 int vr=(c.prop>>>3)&3,hr=(c.prop>>>8)&3;
                 int x=hr==0?across(c,pageW):colX(anchorCol)+across(c,colW);
@@ -314,7 +309,6 @@ jobs:
               return align==1?(width-c.w)/2+c.hOff:align==2?width-c.w-c.hOff:c.hOff;
             }
 
-            // 한 줄: 글자 모양별 span, 글자처럼 취급하는 개체 포함
             void line(StringBuilder out,Rec p,int[][] segs,int n,int x,int y,List<Ctrl> objects){
               byte[] text=null,runs=null;
               for(Rec k:p.kids){if(k.tag==67)text=k.d;if(k.tag==68)runs=k.d;}
@@ -325,13 +319,13 @@ jobs:
               int align=(i32(ps,0)>>>2)&7;
               StringBuilder body=new StringBuilder(),span=new StringBuilder();
               float est=0;int style=-1,object=0,run=0,spaces=0,tailSpaces=0;float tail=0;boolean wideRun=false;
-              List<Object[]> inline=new ArrayList<>(); // {Ctrl, 줄 안에서의 x}
+              List<Object[]> inline=new ArrayList<>();
               int length=text==null?0:text.length/2;
               for(int i=0;i<length;i++){
                 int c=u16(text,i*2),at=i;
                 boolean wide=c>=1&&c<=23&&c!=10&&c!=13;
                 if(wide)i+=7;
-                if(c==11){ // 표·그림 자리
+                if(c==11){
                   Ctrl obj=object<objects.size()?objects.get(object):null;object++;
                   if(obj!=null&&!obj.floating()&&at>=start&&at<end){
                     if(wideRun){span.append("</em>");wideRun=false;}
@@ -350,7 +344,6 @@ jobs:
                 float size=cs.length>45?i32(cs,42):1000,ratio=cs.length>15?u8(cs,15-1)/100f:1,spacing=cs.length>21?(byte)cs[21]/100f:0;
                 boolean hangul=c>=0xac00&&c<=0xd7a3;
                 if(hangul!=wideRun){
-                  // Noto 한글 폭 0.92em 을 HWP 전각 폭에 맞춘다
                   if(hangul)span.append("<em style='letter-spacing:").append(num(ratio+spacing-(sans(cs)?.92f:.966f))).append("em'>");
                   else span.append("</em>");
                   wideRun=hangul;
@@ -380,7 +373,7 @@ jobs:
               est-=tail;spaces-=tailSpaces;
               float over=est>width&&width>0?width/est:1,extra=0;
               if(over<1)css.append("transform:scaleX(").append(num(over*.995f)).append(");");
-              else if((align==0||align==4)&&wrapped&&spaces>0)extra=Math.min(Math.max(0,width*.993f-est)/spaces,textHeight); // 양쪽 정렬
+              else if((align==0||align==4)&&wrapped&&spaces>0)extra=Math.min(Math.max(0,width*.993f-est)/spaces,textHeight);
               else if(align==3)css.append("text-align:center;");
               else if(align==2)css.append("text-align:right;");
               if(body.length()>0)out.append("<div class='l' style='").append(css).append("'>").append(body.toString().replace("@J",pt(extra))).append("</div>");
@@ -400,7 +393,6 @@ jobs:
             static void append(StringBuilder b,char c){
               if(c=='<')b.append("&lt;");else if(c=='>')b.append("&gt;");else if(c=='&')b.append("&amp;");else b.append(c);
             }
-            // 글자 폭(em)
             static float advance(char c){
               if(c>=0x1100&&!(c>=0xff61&&c<=0xffdc))return 1f;
               if(".,:;'!|il".indexOf(c)>=0)return .32f;
@@ -418,7 +410,6 @@ jobs:
                 boolean sans=sans(c);
                 float size=i32(c,42),spacing=(byte)c[21]/100f,ratio=u8(c,14)/100f;
                 css.append("font-family:").append(sans?"HaksSans,sans-serif":"HaksSerif,serif").append(";font-size:").append(pt(size)).append(";color:").append(color(i32(c,52))).append(';');
-                // Noto 한글 폭(0.92em)을 한글(HWP) 전각 폭(1em)에 맞춘다
                 css.append("letter-spacing:").append(String.format(Locale.US,"%.3f",spacing+(ratio-1))).append("em;");
                 if((attr&2)!=0)css.append("font-weight:bold;");
                 if((attr&1)!=0)css.append("font-style:italic;");
@@ -429,7 +420,6 @@ jobs:
               span.setLength(0);
             }
 
-            // ---------- 개체 ----------
             void object(StringBuilder out,Ctrl c,int x,int y){
               if(id(c.rec).equals("tbl "))table(out,c,x,y);
               else drawing(out,c,x,y);
@@ -442,7 +432,7 @@ jobs:
                 int bin=u16(picture.d,71);
                 if(bin<1||bin>bins.size())return;
                 byte[] d=bins.get(bin-1);
-                if((u16(d,0)&15)==0)return; // 외부 연결 그림
+                if((u16(d,0)&15)==0)return;
                 int storage=u16(d,2),len=u16(d,4);
                 if(6+len*2>d.length)return;
                 String ext=new String(d,6,len*2,StandardCharsets.UTF_16LE);
@@ -456,7 +446,6 @@ jobs:
                 out.append("<img style='").append(box).append("z-index:").append(z).append("' src='data:image/").append(type).append(";base64,").append(Base64.getEncoder().encodeToString(data)).append("'>");
               }else if(list!=null){
                 out.append("<div class='a' style='").append(box).append("z-index:").append(z).append("'>");
-                // 글상자: 문단은 목록 머리와 같은 단계에 놓인다
                 List<Rec> inside=new ArrayList<>();collect(c.rec,inside);
                 for(Rec p:inside){int[][] segs=segments(p);for(int i=0;i<segs.length;i++)line(out,p,segs,i,283+segs[i][6],283+segs[i][1],objects(p));}
                 out.append("</div>");
@@ -508,7 +497,6 @@ jobs:
               for(Rec p:c.paras)for(int[] s:segments(p))max=Math.max(max,s[1]+s[2]);
               return max;
             }
-            // 병합되지 않은 셀로 크기를 정하고, 남은 칸은 병합 셀에서 나눠 구한다
             int[] sizes(List<Cell> cells,int n,int at,int span,int size){
               int[] a=new int[n];
               for(Cell c:cells){int i=u16(c.head,at),s=u16(c.head,span);if(s==1&&i<n)a[i]=Math.max(a[i],i32(c.head,size));}
@@ -597,7 +585,6 @@ jobs:
             void save(){prefs.edit().putString("files",docs.toString()).putInt("theme",mode).putBoolean("keep",keep).putBoolean("night",night).apply();}
             void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){}}
 
-            // ---------- 공통 UI ----------
             GradientDrawable shape(int c,int r){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(r));return d;}
             LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
             LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
@@ -666,7 +653,6 @@ jobs:
               }
             }
 
-            // ---------- 파일 ----------
             void pick(boolean folder){
               Intent i=new Intent(folder?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT);
               if(!folder){i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);}
@@ -712,7 +698,6 @@ jobs:
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
 
-            // ---------- 열기 ----------
             void storePosition(){
               if(!reading||current==null)return;
               if(pdf!=null)put(current,"page",page);
@@ -764,8 +749,6 @@ jobs:
             void printPdf(WebView w){
               ((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),null);
             }
-
-            // ---------- 링크 ----------
             boolean safeLink(String s){return s.matches("(?i)(https?://|mailto:).*");}
             void openLink(Uri link){
               if(!safeLink(link.toString()))return;
@@ -774,8 +757,6 @@ jobs:
                 catch(ActivityNotFoundException e){Toast.makeText(this,"링크를 열 수 있는 앱이 없습니다.",Toast.LENGTH_SHORT).show();}
               }).show();
             }
-
-            // ---------- 북마크 ----------
             void bookmarks(){
               if(current==null)return;
               JSONArray found=current.optJSONArray("marks");
@@ -807,12 +788,9 @@ jobs:
               if(pdf!=null&&pageView!=null)pageView.jump(m.optInt("page"));
               else if(web!=null&&webReady)web.scrollTo(0,(int)(m.optDouble("pos")*web.getContentHeight()*web.getScale()));
             }
-
-            // ---------- 야간 읽기 ----------
             void toggleNight(){night=!night;save();if(current!=null)open(current);}
             void applyNight(View v){
               if(!night)return;
-              // 밝기만 반전하고 색상 계열(빨강, 노랑 등)은 유지
               Paint p=new Paint();
               p.setColorFilter(new ColorMatrixColorFilter(new float[]{
                 .505f,-1.258f,-.127f,0,242,
@@ -821,8 +799,6 @@ jobs:
                 0,0,0,1,0}));
               v.setLayerType(View.LAYER_TYPE_HARDWARE,p);
             }
-
-            // ---------- 글꼴 ----------
             String fontCss(){
               StringBuilder s=new StringBuilder();
               for(String f:new String[]{"Sans","Serif"})for(String w:new String[]{"Regular","Bold"})
@@ -837,8 +813,6 @@ jobs:
               for(String k:new String[]{"명조","바탕","batang","myeong","mincho","궁서","gungsuh","times","cambria","georgia","serif","simsun"})if(s.contains(k))return "'HaksSerif',serif";
               return fallback;
             }
-
-            // ---------- XML / 압축 ----------
             String esc(String s){return TextUtils.htmlEncode(s);}
             byte[] bytes(InputStream in,int max)throws IOException{
               if(in==null)throw new IOException("파일 접근 실패");
@@ -893,7 +867,6 @@ jobs:
               return "<img src='data:"+type+";base64,"+android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP)+"'>";
             }
 
-            // ---------- DOCX ----------
             class Docx {
               final Map<String,byte[]> data;
               final Map<String,String> rel=new HashMap<>(),theme=new HashMap<>(),links=new HashMap<>();
@@ -945,7 +918,6 @@ jobs:
                 mt=Math.abs(num(attr(mar,"top"),1440))/20;mb=Math.abs(num(attr(mar,"bottom"),1440))/20;
                 ml=Math.abs(num(attr(mar,"left"),1440))/20;mr=Math.abs(num(attr(mar,"right"),1440))/20;
               }
-
               String html()throws IOException{
                 StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=");
                 out.append(Math.round(pw*4/3)).append("'><style>").append(fontCss())
@@ -982,7 +954,6 @@ jobs:
                   else if("sdt".equals(k)||"sdtContent".equals(k)||"customXml".equals(k)||"ins".equals(k))collect(c,out);
                 }
               }
-              // 0: 없음, 1: 글자 앞에서 나눔, 2: 글자 뒤에서 나눔
               int breakPosition(Node n,boolean[] seenText){
                 String k=n.getLocalName();
                 if("lastRenderedPageBreak".equals(k))return seenText[0]?0:1;
@@ -991,7 +962,6 @@ jobs:
                 for(Node c=n.getFirstChild();c!=null;c=c.getNextSibling()){int r=breakPosition(c,seenText);if(r!=0)return r;}
                 return 0;
               }
-
               List<Node> chain(String id){
                 LinkedList<Node> out=new LinkedList<>();
                 for(int i=0;i<12&&styles.containsKey(id);i++){Node s=styles.get(id);out.addFirst(s);id=val(s,"basedOn");}
@@ -1038,7 +1008,6 @@ jobs:
                 String c=hex(attr(e,"color"));
                 return w+"pt "+style+" "+(c.isEmpty()?"#000":c);
               }
-
               String runCss(Map<String,String> m){
                 StringBuilder c=new StringBuilder();
                 c.append("font-weight:").append("1".equals(m.get("b"))?"bold":"normal").append(';');
@@ -1078,7 +1047,6 @@ jobs:
                   }
                 return o.toString();
               }
-
               String paragraph(Node p,List<Node> tableStyles,String condition){
                 Node pp=child(p,"pPr");
                 String sid=val(pp,"pStyle");if(sid.isEmpty())sid=defaultPara;
@@ -1107,7 +1075,6 @@ jobs:
                 css.append("text-indent:").append(indent).append("pt;");
                 float line=num(pm.get("line"),240);
                 String rule=pm.getOrDefault("lineRule","auto");
-                // Word의 '1줄'은 글자 크기의 약 1.3배
                 if(rule.equals("auto"))css.append("line-height:").append(line/240*1.3f).append(';');
                 else css.append("line-height:").append(line/20).append("pt;");
                 String fill=hex(pm.getOrDefault("pfill",""));if(!fill.isEmpty())css.append("background:").append(fill).append(';');
@@ -1127,7 +1094,6 @@ jobs:
                 if(!x.contains("<img")&&x.replaceAll("<[^>]*>","").isEmpty())x+="<br>";
                 return "<div class='p' style=\""+css.toString().replace("\"","'")+"\">"+x+"</div>";
               }
-
               void inline(Node n,Map<String,String> base,StringBuilder o){
                 String k=n.getLocalName();
                 if(k==null||k.equals("pPr")||k.equals("del")||k.equals("moveFrom"))return;
@@ -1210,12 +1176,10 @@ jobs:
                 }
                 o.append(image.replace("<img ","<img style='"+style+"' "));
               }
-
               String fieldLink(String code){
                 java.util.regex.Matcher m=java.util.regex.Pattern.compile("^\\s*HYPERLINK\\s+\"([^\"]+)\"").matcher(code);
                 return m.find()&&safeLink(m.group(1))?m.group(1):"";
               }
-
               Node level(String numId,String ilvl){
                 if(numId==null||!nums.containsKey(numId))return null;
                 Node a=abs.get(val(nums.get(numId),"abstractNumId"));
@@ -1250,7 +1214,6 @@ jobs:
                 }
                 return String.valueOf(v);
               }
-
               String table(Node tbl){
                 Node tp=child(tbl,"tblPr");
                 String sid=val(tp,"tblStyle");if(sid.isEmpty())sid=defaultTable;
@@ -1268,7 +1231,6 @@ jobs:
                 List<Float> grid=new ArrayList<>();float total=0;
                 for(Node g:kids(child(tbl,"tblGrid"),"gridCol")){float w=num(attr(g,"w"),0)/20;grid.add(w);total+=w;}
 
-                // 각 행의 셀이 시작하는 격자 열 위치
                 List> at=new ArrayList<>();
                 int columns=grid.size();
                 for(Node tr:rows){
@@ -1277,7 +1239,6 @@ jobs:
                   for(Node tc:kids(tr,"tc")){m.put(c,tc);c+=span(tc);}
                   columns=Math.max(columns,c);at.add(m);
                 }
-
                 StringBuilder o=new StringBuilder("<table style='");
                 if(total>0)o.append("width:").append(total).append("pt;");else o.append("width:100%;");
                 String jc=val(tp,"jc");
@@ -1357,7 +1318,6 @@ jobs:
               }
             }
 
-            // ---------- HWP / HWPX ----------
             String pageStart(){return "<section class='sheet'>";}
             String pageEnd(){return "</section>";}
             String koreanPages(Uri u,String type)throws Exception{
@@ -1435,7 +1395,6 @@ jobs:
               return in.toString();
             }
 
-            // ---------- PDF ----------
             void openPdf(Uri u){
               int id=token;
               TextView loading=t("PDF 읽는 중…",16,fg,false);root.addView(loading);
@@ -1464,7 +1423,6 @@ jobs:
               }).start();
             }
 
-            // ---------- PDF 화면 ----------
             void pdfUI(float[] ratios){
               page=Math.max(0,Math.min(current.optInt("page"),ratios.length-1));
               PageView view=new PageView(this,pdf,ratios);pageView=view;
@@ -1487,7 +1445,6 @@ jobs:
               root.addView(nav);
             }
 
-            // 세로 연속 보기: 화면에 보이는 페이지만 백그라운드에서 렌더링
             class PageView extends View {
               float zoom=1,sx=0,sy=0,total=0;
               boolean placed,scaling,closed;
@@ -1617,7 +1574,6 @@ jobs:
               }
             }
 
-            // ---------- 수명 주기 ----------
             void closeViewers(){
               if(web!=null){if(web.getParent()!=null)((ViewGroup)web.getParent()).removeView(web);web.destroy();web=null;}
               webReady=false;
@@ -1645,7 +1601,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/debug/
       - name: Verify fonts in APK
         run: |
           unzip -Z1 app/build/outputs/apk/debug/app-debug.apk > apk-files.txt
