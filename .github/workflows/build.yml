@@ -61,8 +61,8 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 19
-                  versionName '0.10.1'
+                  versionCode 20
+                  versionName '0.10.2'
               }
               signingConfigs {
                   debug {
@@ -200,7 +200,7 @@ jobs:
               int px=Math.round((colW+ml+mr)/75f);
               return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="+px+"'><style>"+fontCss
                 +"html,body{margin:0;background:#fff;color:#000;-webkit-text-size-adjust:none}.sheet{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}"
-                +"div.a{position:absolute;box-sizing:border-box}div.l{position:absolute;white-space:pre;transform-origin:0 50%}i{display:inline-block;font-style:normal;letter-spacing:0}em{font-style:inherit}img{position:absolute}"
+                +"div.a{position:absolute;box-sizing:border-box}div.l{position:absolute;white-space:pre;transform-origin:0 50%}i{display:inline-block;font-style:normal;letter-spacing:0;text-align:center;text-indent:0;text-decoration:inherit}em{font-style:inherit}img{position:absolute}"
                 +"@media print{.sheet{break-after:page;border:0}}"+(night?"@media screen{img{filter:invert(1) hue-rotate(180deg)}}":"")
                 +"</style></head><body>"+out+"</body></html>";
             }
@@ -233,13 +233,13 @@ jobs:
             }
 
             // ---------- 문단 ----------
-            static class Ctrl { Rec rec; int prop,vOff,hOff,w,h,pos; boolean floating(){return (prop&1)==0;} int wrap(){return (prop>>>21)&7;} }
+            static class Ctrl { Rec rec; int prop,vOff,hOff,w,h,ml,mr,mt,mb; boolean floating(){return (prop&1)==0;} int wrap(){return (prop>>>21)&7;} }
             List<Ctrl> objects(Rec p){
               List<Ctrl> a=new ArrayList<>();
               for(Rec c:p.kids)if(c.tag==71&&c.d.length>=24){
                 String id=id(c);
                 if(!id.equals("tbl ")&&!id.equals("gso "))continue;
-                Ctrl x=new Ctrl();x.rec=c;x.prop=i32(c.d,4);x.vOff=i32(c.d,8);x.hOff=i32(c.d,12);x.w=i32(c.d,16);x.h=i32(c.d,20);a.add(x);
+                Ctrl x=new Ctrl();x.rec=c;x.prop=i32(c.d,4);x.vOff=i32(c.d,8);x.hOff=i32(c.d,12);x.w=i32(c.d,16);x.h=i32(c.d,20);x.ml=u16(c.d,28);x.mr=u16(c.d,30);x.mt=u16(c.d,32);x.mb=u16(c.d,34);a.add(x);
               }
               return a;
             }
@@ -261,11 +261,11 @@ jobs:
               // 1) 자리차지(위아래) 개체: 현재 단에 쌓고, 넘치면 다음 단
               for(Ctrl c:objects)if(c.floating()&&c.wrap()==1&&((c.prop>>>3)&3)==2){
                 objCol=Math.max(objCol,textCol);
-                int y=cursor.getOrDefault(objCol,0),top=y+Math.max(0,c.vOff);
-                if(top+c.h>bodyH+300&&y>0){objCol++;y=cursor.getOrDefault(objCol,0);top=y+Math.max(0,c.vOff);}
+                int y=cursor.getOrDefault(objCol,0),top=y+c.mt+Math.max(0,c.vOff);
+                if(top+c.h>bodyH+300&&y>0){objCol++;y=cursor.getOrDefault(objCol,0);top=y+c.mt+Math.max(0,c.vOff);}
                 top=Math.max(0,Math.min(top,Math.max(0,bodyH-c.h)));
                 object(panel(objCol),c,ml+across(c,colW),mt+top);
-                int end=top+c.h+283;
+                int end=top+c.h+c.mb;
                 cursor.put(objCol,end);objectEnd.put(objCol,end);
               }
               // 2) 글줄
@@ -311,7 +311,7 @@ jobs:
               byte[] ps=shapeId<paraShapes.size()?paraShapes.get(shapeId):new byte[0];
               int align=(i32(ps,0)>>>2)&7;
               StringBuilder body=new StringBuilder(),span=new StringBuilder();
-              float est=0;int style=-1,object=0,run=0;boolean wideRun=false;
+              float est=0;int style=-1,object=0,run=0,spaces=0,tailSpaces=0;float tail=0;boolean wideRun=false;
               List<Object[]> inline=new ArrayList<>(); // {Ctrl, 줄 안에서의 x}
               int length=text==null?0:text.length/2;
               for(int i=0;i<length;i++){
@@ -323,8 +323,9 @@ jobs:
                   if(obj!=null&&!obj.floating()&&at>=start&&at<end){
                     if(wideRun){span.append("</em>");wideRun=false;}
                     flush(body,span,style);
+                    tail=0;tailSpaces=0;
                     inline.add(new Object[]{obj,(int)est});
-                    body.append("<i style='width:").append(pt(obj.w)).append("'></i>");est+=obj.w;
+                    body.append("<i style='width:").append(pt(obj.w+obj.ml+obj.mr)).append("'></i>");est+=obj.w+obj.ml+obj.mr;
                   }
                   continue;
                 }
@@ -334,19 +335,28 @@ jobs:
                 if(shape!=style){if(wideRun){span.append("</em>");wideRun=false;}flush(body,span,style);style=shape;}
                 byte[] cs=style>=0&&style<chars.size()?chars.get(style):new byte[0];
                 float size=cs.length>45?i32(cs,42):1000,ratio=cs.length>15?u8(cs,15-1)/100f:1,spacing=cs.length>21?(byte)cs[21]/100f:0;
-                boolean full=c>=0x1100&&!(c>=0xff61&&c<=0xffdc);
-                if(full!=wideRun){
-                  if(full)span.append("<em style='letter-spacing:").append(String.format(Locale.US,"%.3f",.08f*ratio+spacing+(ratio-1))).append("em'>");
+                boolean hangul=c>=0xac00&&c<=0xd7a3;
+                if(hangul!=wideRun){
+                  // Noto 한글 폭 0.92em 을 HWP 전각 폭에 맞춘다
+                  if(hangul)span.append("<em style='letter-spacing:").append(num(ratio+spacing-(sans(cs)?.92f:.966f))).append("em'>");
                   else span.append("</em>");
-                  wideRun=full;
+                  wideRun=hangul;
                 }
                 if(c==9){span.append("<i style='width:2em'></i>");est+=size*2;}
                 else if(c==32||c==30||c==31){
-                  float w=.5f*ratio+spacing*.5f;
-                  span.append("<i style='width:").append(String.format(Locale.US,"%.3f",Math.max(0,w))).append("em'> </i>");est+=size*w;
+                  float w=Math.max(0,.5f*ratio+spacing*.5f);
+                  span.append("<i style='width:calc(").append(num(w)).append("em + @J)'> </i>");est+=size*w;
+                  spaces++;tailSpaces++;tail+=size*w;
+                }else if(hangul){
+                  tail=0;tailSpaces=0;
+                  span.append((char)c);est+=size*(ratio+spacing);
                 }else if(c>=32){
-                  span.append(c=='<'?"&lt;":c=='>'?"&gt;":c=='&'?"&amp;":String.valueOf((char)c));
-                  if(!Character.isHighSurrogate((char)c))est+=size*((full?1f:.55f)*ratio+spacing*(full?1f:.55f));
+                  tail=0;tailSpaces=0;
+                  float w=Math.max(0,advance((char)c)*(ratio+spacing));
+                  span.append("<i style='width:").append(num(w)).append("em'>");
+                  append(span,(char)c);
+                  if(Character.isHighSurrogate((char)c)&&i+1<length)append(span,(char)u16(text,++i*2));
+                  span.append("</i>");est+=size*w;
                 }
               }
               if(wideRun)span.append("</em>");
@@ -354,27 +364,45 @@ jobs:
               int textHeight=s[3]>0?s[3]:1000;
               StringBuilder css=new StringBuilder("left:"+pt(x)+";top:"+pt(y)+";width:"+pt(width)+";height:"+pt(s[2])+";line-height:"+pt(textHeight)+";font-size:"+pt(Math.min(textHeight,1200))+";");
               boolean wrapped=n+1<segs.length;
-              float over=est>width*1.01f&&width>0?width/est:1;
-              if(over<1)css.append("transform:scaleX(").append(String.format(Locale.US,"%.3f",over)).append(");");
-              else if((align==0||align==4)&&wrapped)css.append("text-align:justify;text-align-last:justify;");
+              est-=tail;spaces-=tailSpaces;
+              float over=est>width&&width>0?width/est:1,extra=0;
+              if(over<1)css.append("transform:scaleX(").append(num(over*.995f)).append(");");
+              else if((align==0||align==4)&&wrapped&&spaces>0)extra=Math.min(Math.max(0,width*.993f-est)/spaces,textHeight); // 양쪽 정렬
               else if(align==3)css.append("text-align:center;");
               else if(align==2)css.append("text-align:right;");
-              if(body.length()>0)out.append("<div class='l' style='").append(css).append("'>").append(body).append("</div>");
+              if(body.length()>0)out.append("<div class='l' style='").append(css).append("'>").append(body.toString().replace("@J",pt(extra))).append("</div>");
               float free=Math.max(0,width-est),shift=align==3?free/2:align==2?free:0;
               for(Object[] o:inline){
                 Ctrl c=(Ctrl)o[0];
-                object(out,c,x+(int)shift+(Integer)o[1],y);
+                object(out,c,x+(int)shift+(Integer)o[1]+c.ml,y+c.mt);
               }
+            }
+            boolean sans(byte[] shape){
+              int face=u16(shape,0);
+              if(shape.length<2||face>=faces.size())return false;
+              byte[] f=faces.get(face);int len=u16(f,1);
+              return 3+len*2<=f.length&&new String(f,3,len*2,StandardCharsets.UTF_16LE).matches("(?i).*(고딕|돋움|굴림|헤드라인|gothic|arial|sans|맑은).*");
+            }
+            static String num(float v){return String.format(Locale.US,"%.3f",v);}
+            static void append(StringBuilder b,char c){
+              if(c=='<')b.append("&lt;");else if(c=='>')b.append("&gt;");else if(c=='&')b.append("&amp;");else b.append(c);
+            }
+            // 글자 폭(em)
+            static float advance(char c){
+              if(c>=0x1100&&!(c>=0xff61&&c<=0xffdc))return 1f;
+              if(".,:;'!|il".indexOf(c)>=0)return .32f;
+              if("()[]{}\"fjrt-/".indexOf(c)>=0)return .4f;
+              if("MWm@%".indexOf(c)>=0)return .9f;
+              if(c>='A'&&c<='Z')return .68f;
+              return .57f;
             }
             void flush(StringBuilder body,StringBuilder span,int style){
               if(span.length()==0)return;
               byte[] c=style>=0&&style<chars.size()?chars.get(style):new byte[0];
               StringBuilder css=new StringBuilder();
               if(c.length>=56){
-                int face=u16(c,0),attr=i32(c,46),shade=c.length>=64?i32(c,60):-1;
-                String name="";
-                if(face<faces.size()){byte[] f=faces.get(face);int len=u16(f,1);if(3+len*2<=f.length)name=new String(f,3,len*2,StandardCharsets.UTF_16LE);}
-                boolean sans=name.matches("(?i).*(고딕|돋움|굴림|헤드라인|gothic|arial|sans|맑은).*");
+                int attr=i32(c,46),shade=c.length>=64?i32(c,60):-1;
+                boolean sans=sans(c);
                 float size=i32(c,42),spacing=(byte)c[21]/100f,ratio=u8(c,14)/100f;
                 css.append("font-family:").append(sans?"HaksSans,sans-serif":"HaksSerif,serif").append(";font-size:").append(pt(size)).append(";color:").append(color(i32(c,52))).append(';');
                 // Noto 한글 폭(0.92em)을 한글(HWP) 전각 폭(1em)에 맞춘다
@@ -665,7 +693,7 @@ jobs:
                 else if(w==1)pick(true);
                 else if(w==2){keep=!keep;save();}
                 else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",Toast.LENGTH_SHORT).show();}
-                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.1\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
+                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.2\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
               }).show();
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
@@ -1612,7 +1640,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.1-APK
+          name: Haks-Viewer-v0.10.2-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
