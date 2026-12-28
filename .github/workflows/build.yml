@@ -568,13 +568,13 @@ jobs:
 
           public class MainActivity extends Activity {
             int blue=0xff2458d8,bg,card,fg,muted,soft,mode=0,token=0,page=0;
-            boolean dark,fav,reading,keep=true,sortName=false,night,webReady;
+            boolean dark,fav,reading,keep=true,sortName=false,night,webReady,a5;
             String filter="전체",query="";
             SharedPreferences prefs;
             JSONArray docs=new JSONArray();
             JSONObject current;
             LinearLayout root,list;
-            TextView pageLabel;
+            TextView pageLabel,paperButton;
             WebView web;
             PageView pageView;
             PdfRenderer pdf;
@@ -735,7 +735,9 @@ jobs:
               LinearLayout tools=row();
               weight(tools,button("검색",card,blue,()->{EditText e=new EditText(this);new AlertDialog.Builder(this).setTitle("본문 검색").setView(e).setPositiveButton("찾기",(d,i)->w.findAllAsync(e.getText().toString())).show();}));
               weight(tools,button("북마크",card,blue,()->bookmarks()));
-              weight(tools,button("PDF변환",card,blue,()->((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),null)));
+              paperButton=button(a5?"A5":"A4",card,blue,()->{a5=!a5;paperButton.setText(a5?"A5":"A4");});
+              weight(tools,paperButton);
+              weight(tools,button("PDF변환",card,blue,()->printPdf(w)));
               applyNight(w);
               root.addView(tools);root.addView(w,new LinearLayout.LayoutParams(-1,0,1));
               final int saved=o.optInt("scroll");
@@ -759,6 +761,14 @@ jobs:
                   w.loadDataWithBaseURL("file:///android_asset/",html,"text/html","UTF-8",null);
                 });
               }).start();
+            }
+
+            void printPdf(WebView w){
+              PrintAttributes attrs=new PrintAttributes.Builder()
+                .setMediaSize(a5?PrintAttributes.MediaSize.ISO_A5:PrintAttributes.MediaSize.ISO_A4)
+                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                .build();
+              ((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),attrs);
             }
 
             // ---------- 링크 ----------
