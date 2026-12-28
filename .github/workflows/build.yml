@@ -61,8 +61,8 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 21
-                  versionName '0.10.3'
+                  versionCode 22
+                  versionName '0.10.4'
               }
               signingConfigs {
                   debug {
@@ -121,12 +121,13 @@ jobs:
             int pageW=59528,pageH=84188,ml=4252,mr=4252,mt=2835,mb=2835,columns=1,colGap=0,colW,bodyH;
             int textCol=0,objCol=0,lastY=-1;
             boolean split; // A4 가로 2단: 반으로 나눠 보기
+            final boolean a5; // A5 용지에 맞춰 출력
             final Set<StringBuilder> pictured=new HashSet<>(); // 큰 그림이 있는 면
             final Map<Integer,Integer> cursor=new HashMap<>();   // 단별 다음 배치 위치
             final Map<Integer,Integer> objectEnd=new HashMap<>(); // 자리차지 개체의 아래 끝
 
-            public HwpRenderer(Map<String,byte[]> files)throws IOException{
-              this.files=files;
+            public HwpRenderer(Map<String,byte[]> files,boolean a5)throws IOException{
+              this.files=files;this.a5=a5;
               byte[] h=files.get("FileHeader");
               if(h==null||h.length<40||!new String(h,0,17,StandardCharsets.US_ASCII).equals("HWP Document File"))throw new IOException("HWP 5.x 형식이 아닙니다.");
               int flags=i32(h,36);
@@ -193,18 +194,23 @@ jobs:
                 List<Rec> paras=tree(records(name));
                 setup(paras);
                 for(Rec p:paras)if(p.tag==66)topParagraph(p);
-                float panelW=split?colW+ml+mr:pageW;
+                float panelW=split?colW+ml+mr:pageW,panelH=bodyH+mt+mb;
                 booklet();
+                // A4 면은 A5 에 꼭 맞게 줄여서 1면 = 1장이 되게 한다
+                float paperW=a5?419.53f:595.28f,paperH=a5?595.28f:841.89f;
+                if(panelW>panelH){float t=paperW;paperW=paperH;paperH=t;} // 가로 문서는 가로 용지
+                float w=panelW/100f,h=panelH/100f,k=Math.min((paperW-.5f)/w,(paperH-.5f)/h);
+                String fit="width:"+num(w*k)+"pt;height:"+num(h*k)+"pt;";
                 for(StringBuilder panel:panels){
-                  out.append("<section class='sheet' style='width:").append(pt(panelW)).append(";height:").append(pt(bodyH+mt+mb)).append("'>").append(panel).append("</section>");
+                  out.append("<div class='fit' style='").append(fit).append("'><section class='sheet' style='width:").append(pt(panelW)).append(";height:").append(pt(panelH)).append(";transform:scale(").append(num(k)).append(")'>").append(panel).append("</section></div>");
                   if(out.length()>40000000)throw new IOException("문서 용량 제한 초과");
                 }
               }
-              int px=Math.round((split?colW+ml+mr:pageW)/75f);
+              int px=Math.round((a5?419.53f:595.28f)/.75f);
               return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="+px+"'><style>"+fontCss
-                +"html,body{margin:0;background:#fff;color:#000;-webkit-text-size-adjust:none}.sheet{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}"
+                +"html,body{margin:0;background:#fff;color:#000;-webkit-text-size-adjust:none}.fit{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}.sheet{position:absolute;left:0;top:0;overflow:hidden;transform-origin:0 0}"
                 +"div.a{position:absolute;box-sizing:border-box}div.l{position:absolute;white-space:pre;transform-origin:0 50%}i{display:inline-block;font-style:normal;letter-spacing:0;text-align:center;text-indent:0;text-decoration:inherit}em{font-style:inherit}img{position:absolute}"
-                +"@media print{.sheet{break-after:page;border:0}}"+(night?"@media screen{img{filter:invert(1) hue-rotate(180deg)}}":"")
+                +"@page{margin:0}@media print{.fit{break-after:page;border:0}}"+(night?"@media screen{img{filter:invert(1) hue-rotate(180deg)}}":"")
                 +"</style></head><body>"+out+"</body></html>";
             }
 
@@ -539,6 +545,39 @@ jobs:
             }
           }
           EOF
+          cat > app/src/main/java/android/print/PdfPrint.java <<'EOF'
+          package android.print;
+
+          import android.os.CancellationSignal;
+          import android.os.ParcelFileDescriptor;
+          import java.io.File;
+
+          /** WebView 인쇄 어댑터로 인쇄 화면 없이 지정한 용지(A4/A5)의 PDF 파일을 만든다. */
+          public class PdfPrint {
+            public interface Done { void done(File file,int pages); }
+            public interface Failed { void failed(CharSequence reason); }
+            final PrintAttributes attrs;
+
+            public PdfPrint(PrintAttributes attrs){this.attrs=attrs;}
+
+            public void print(final PrintDocumentAdapter adapter,final File file,final Done done,final Failed failed){
+              try{
+                final ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_WRITE|ParcelFileDescriptor.MODE_TRUNCATE);
+                adapter.onLayout(null,attrs,new CancellationSignal(),new PrintDocumentAdapter.LayoutResultCallback(){
+                  @Override public void onLayoutFinished(final PrintDocumentInfo info,boolean changed){
+                    adapter.onWrite(new PageRange[]{PageRange.ALL_PAGES},fd,new CancellationSignal(),new PrintDocumentAdapter.WriteResultCallback(){
+                      @Override public void onWriteFinished(PageRange[] pages){close(fd);done.done(file,info.getPageCount());}
+                      @Override public void onWriteFailed(CharSequence reason){close(fd);failed.failed(reason);}
+                      @Override public void onWriteCancelled(){close(fd);failed.failed("PDF 생성 취소");}
+                    });
+                  }
+                  @Override public void onLayoutFailed(CharSequence reason){close(fd);failed.failed(reason);}
+                },null);
+              }catch(Exception|LinkageError e){failed.failed(String.valueOf(e));}
+            }
+            static void close(ParcelFileDescriptor fd){if(fd!=null)try{fd.close();}catch(Exception e){}}
+          }
+          EOF
           cat > app/src/main/java/com/haks/viewer/MainActivity.java <<'EOF'
           package com.haks.viewer;
 
@@ -578,7 +617,8 @@ jobs:
             WebView web;
             PageView pageView;
             PdfRenderer pdf;
-            File temp;
+            File temp,exportFile;
+            int exportPages;
             Typeface uiFont;
 
             int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
@@ -589,12 +629,13 @@ jobs:
               mode=prefs.getInt("theme",0);
               keep=prefs.getBoolean("keep",true);
               night=prefs.getBoolean("night",false);
+              a5=prefs.getBoolean("a5",false);
               try{docs=new JSONArray(prefs.getString("files","[]"));}catch(Exception e){}
               uiFont=Typeface.createFromAsset(getAssets(),"fonts/NotoSansKR-Regular.otf");
               home();
               if(Intent.ACTION_VIEW.equals(getIntent().getAction())&&getIntent().getData()!=null)add(getIntent().getData(),true);
             }
-            void save(){prefs.edit().putString("files",docs.toString()).putInt("theme",mode).putBoolean("keep",keep).putBoolean("night",night).apply();}
+            void save(){prefs.edit().putString("files",docs.toString()).putInt("theme",mode).putBoolean("keep",keep).putBoolean("night",night).putBoolean("a5",a5).apply();}
             void put(JSONObject o,String k,Object v){try{o.put(k,v);}catch(Exception e){}}
 
             // ---------- 공통 UI ----------
@@ -675,6 +716,7 @@ jobs:
             }
             @Override protected void onActivityResult(int r,int c,Intent d){
               super.onActivityResult(r,c,d);if(c!=RESULT_OK||d==null)return;
+              if(r==200){savePdfTo(d.getData());return;}
               if(r==101&&d.getData()!=null){persist(d.getData());scan(d.getData());return;}
               if(r!=100)return;
               if(d.getClipData()!=null){for(int i=0;i<d.getClipData().getItemCount();i++){Uri u=d.getClipData().getItemAt(i).getUri();persist(u);add(u,false);}home();}
@@ -707,7 +749,7 @@ jobs:
                 else if(w==1)pick(true);
                 else if(w==2){keep=!keep;save();}
                 else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",Toast.LENGTH_SHORT).show();}
-                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.3\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
+                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.4\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
               }).show();
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
@@ -735,9 +777,9 @@ jobs:
               LinearLayout tools=row();
               weight(tools,button("검색",card,blue,()->{EditText e=new EditText(this);new AlertDialog.Builder(this).setTitle("본문 검색").setView(e).setPositiveButton("찾기",(d,i)->w.findAllAsync(e.getText().toString())).show();}));
               weight(tools,button("북마크",card,blue,()->bookmarks()));
-              paperButton=button(a5?"A5":"A4",card,blue,()->{a5=!a5;paperButton.setText(a5?"A5":"A4");});
+              paperButton=button(a5?"A5":"A4",card,blue,()->{a5=!a5;save();if(current!=null)open(current);});
               weight(tools,paperButton);
-              weight(tools,button("PDF변환",card,blue,()->printPdf(w)));
+              weight(tools,button("PDF변환",card,blue,()->exportPdf(w)));
               applyNight(w);
               root.addView(tools);root.addView(w,new LinearLayout.LayoutParams(-1,0,1));
               final int saved=o.optInt("scroll");
@@ -763,12 +805,41 @@ jobs:
               }).start();
             }
 
-            void printPdf(WebView w){
+            // 화면에 보이는 문서를 선택한 용지(A4/A5)로 PDF 파일로 만든다 (인쇄 화면 없이 바로 저장)
+            void exportPdf(WebView w){
+              if(!webReady){Toast.makeText(this,"문서를 읽는 중입니다.",Toast.LENGTH_SHORT).show();return;}
+              final int id=token;
               PrintAttributes attrs=new PrintAttributes.Builder()
                 .setMediaSize(a5?PrintAttributes.MediaSize.ISO_A5:PrintAttributes.MediaSize.ISO_A4)
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
                 .build();
-              ((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),attrs);
+              final File f;
+              try{f=File.createTempFile("haks-",".pdf",getCacheDir());}catch(IOException e){error(e);return;}
+              Toast.makeText(this,(a5?"A5":"A4")+" PDF 만드는 중…",Toast.LENGTH_SHORT).show();
+              PrintDocumentAdapter adapter=w.createPrintDocumentAdapter("Haks document");
+              adapter.onStart();
+              new PdfPrint(attrs).print(adapter,f,
+                (file,pages)->runOnUiThread(()->{if(id==token)savePdf(file,pages);else file.delete();}),
+                reason->runOnUiThread(()->{ // 실패하면 시스템 인쇄 화면(‘PDF로 저장’)으로 대체
+                  f.delete();
+                  ((PrintManager)getSystemService(PRINT_SERVICE)).print("Haks document",w.createPrintDocumentAdapter("Haks document"),attrs);
+                }));
+            }
+            void savePdf(File f,int pages){
+              exportFile=f;exportPages=pages;
+              String name=current==null?"document":current.optString("name");
+              int dot=name.lastIndexOf('.');if(dot>0)name=name.substring(0,dot);
+              Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf");
+              i.putExtra(Intent.EXTRA_TITLE,name+"_"+(a5?"A5":"A4")+".pdf");
+              try{startActivityForResult(i,200);}catch(ActivityNotFoundException e){error(e);}
+            }
+            void savePdfTo(Uri u){
+              if(exportFile==null)return;
+              try(InputStream in=new FileInputStream(exportFile);OutputStream out=getContentResolver().openOutputStream(u)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
+              catch(Exception e){error(e);return;}
+              exportFile.delete();exportFile=null;
+              Toast.makeText(this,"PDF 저장 완료 · "+exportPages+"쪽 · "+(a5?"A5":"A4")+" 용지",Toast.LENGTH_SHORT).show();
             }
 
             // ---------- 링크 ----------
@@ -950,6 +1021,11 @@ jobs:
                 pw=num(attr(size,"w"),11906)/20;ph=num(attr(size,"h"),16838)/20;
                 mt=Math.abs(num(attr(mar,"top"),1440))/20;mb=Math.abs(num(attr(mar,"bottom"),1440))/20;
                 ml=num(attr(mar,"left"),1440)/20;mr=num(attr(mar,"right"),1440)/20;
+                if(a5){ // A5: 용지·여백을 같은 비율로 줄여 본문이 A5 폭에 맞게 다시 배치된다
+                  float nw=419.53f,nh=595.28f;
+                  if(pw>ph){float t=nw;nw=nh;nh=t;}
+                  float k=nw/pw;mt*=k;mb*=k;ml*=k;mr*=k;pw=nw;ph=nh;
+                }
               }
 
               String html()throws IOException{
@@ -959,8 +1035,8 @@ jobs:
                   .append(".sheet{box-sizing:border-box;background:#fff;margin:0 auto;width:").append(pw).append("pt;padding:").append(mt).append("pt ").append(mr).append("pt ").append(mb).append("pt ").append(ml).append("pt}")
                   .append(".p{margin:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative}")
                   .append("table{border-collapse:collapse;table-layout:fixed;max-width:100%}td{vertical-align:top;overflow:hidden}img{max-width:100%;height:auto;vertical-align:bottom}")
-                  .append("@page{size:").append(pw).append("pt ").append(ph).append("pt;margin:").append(mt).append("pt ").append(mr).append("pt ").append(mb).append("pt ").append(ml).append("pt}")
-                  .append("@media print{.sheet{width:auto;padding:0;margin:0}.brk{break-after:page}}")
+                  .append("@page{size:").append(pw).append("pt ").append(ph).append("pt;margin:0}")
+                  .append("@media print{.sheet{width:auto;margin:0}.brk{break-after:page}}")
                   .append("</style></head><body>");
                 StringBuilder sheet=new StringBuilder();
                 List<Node> blocks=new ArrayList<>();collect(body,blocks);
@@ -1367,7 +1443,8 @@ jobs:
             String pageStart(){return "<section class='sheet'>";}
             String pageEnd(){return "</section>";}
             String koreanPages(Uri u,String type)throws Exception{
-              StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=774'><style>"+fontCss()+"html{background:#fff}body{margin:0;font-family:'HaksSerif',serif;color:#222;font-size:10pt;line-height:1.6}.sheet{box-sizing:border-box;width:774px;margin:0 auto;padding:76px;background:#fff}.p{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:1em}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td{border:1px solid #777;padding:4px;vertical-align:top}@media print{.sheet{margin:0;width:auto;padding:0}.brk{break-after:page}}</style></head><body>");
+              float w=a5?559.4f:774f,pad=a5?54.9f:76f; // A5: A4 폭의 약 72%로 줄이고 여백도 같은 비율
+              StringBuilder out=new StringBuilder("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="+Math.round(w)+"'><style>"+fontCss()+"html{background:#fff}body{margin:0;font-family:'HaksSerif',serif;color:#222;font-size:10pt;line-height:1.6}.sheet{box-sizing:border-box;width:"+w+"px;margin:0 auto;padding:"+pad+"px;background:#fff}.p{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:1em}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td{border:1px solid #777;padding:4px;vertical-align:top}@page{margin:0}@media print{.sheet{margin:0;width:auto}.brk{break-after:page}}</style></head><body>");
               String pages=hwpxPages(u);
               out.append(pages.replace(pageEnd()+pageStart(),"<div class='brk'></div>"));
               return out.append("</body></html>").toString();
@@ -1376,7 +1453,7 @@ jobs:
               byte[] file;try(InputStream in=getContentResolver().openInputStream(u)){file=bytes(in,32000000);}
               Map<String,byte[]> streams=new HashMap<>();
               try(POIFSFileSystem fs=new POIFSFileSystem(new ByteArrayInputStream(file))){readStreams(fs.getRoot(),"",streams,0);}
-              return new HwpRenderer(streams).html(fontCss(),false);
+              return new HwpRenderer(streams,a5).html(fontCss(),false);
             }
             void readStreams(DirectoryEntry dir,String path,Map<String,byte[]> out,int depth)throws IOException{
               for(Iterator<Entry> it=dir.getEntries();it.hasNext();){
@@ -1661,7 +1738,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.3-APK
+          name: Haks-Viewer-v0.10.4-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
