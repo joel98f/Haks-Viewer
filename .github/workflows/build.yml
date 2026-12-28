@@ -61,8 +61,8 @@ jobs:
                   applicationId 'com.haks.viewer'
                   minSdk 26
                   targetSdk 34
-                  versionCode 20
-                  versionName '0.10.2'
+                  versionCode 21
+                  versionName '0.10.3'
               }
               signingConfigs {
                   debug {
@@ -120,6 +120,8 @@ jobs:
             final List<StringBuilder> panels=new ArrayList<>();
             int pageW=59528,pageH=84188,ml=4252,mr=4252,mt=2835,mb=2835,columns=1,colGap=0,colW,bodyH;
             int textCol=0,objCol=0,lastY=-1;
+            boolean split; // A4 가로 2단: 반으로 나눠 보기
+            final Set<StringBuilder> pictured=new HashSet<>(); // 큰 그림이 있는 면
             final Map<Integer,Integer> cursor=new HashMap<>();   // 단별 다음 배치 위치
             final Map<Integer,Integer> objectEnd=new HashMap<>(); // 자리차지 개체의 아래 끝
 
@@ -187,17 +189,18 @@ jobs:
               names.sort(Comparator.comparingInt(k->Integer.parseInt(k.substring(16))));
               StringBuilder out=new StringBuilder();
               for(String name:names){
-                panels.clear();cursor.clear();objectEnd.clear();textCol=0;objCol=0;lastY=-1;
+                panels.clear();pictured.clear();cursor.clear();objectEnd.clear();textCol=0;objCol=0;lastY=-1;
                 List<Rec> paras=tree(records(name));
                 setup(paras);
                 for(Rec p:paras)if(p.tag==66)topParagraph(p);
-                float panelW=colW+ml+mr;
+                float panelW=split?colW+ml+mr:pageW;
+                booklet();
                 for(StringBuilder panel:panels){
                   out.append("<section class='sheet' style='width:").append(pt(panelW)).append(";height:").append(pt(bodyH+mt+mb)).append("'>").append(panel).append("</section>");
                   if(out.length()>40000000)throw new IOException("문서 용량 제한 초과");
                 }
               }
-              int px=Math.round((colW+ml+mr)/75f);
+              int px=Math.round((split?colW+ml+mr:pageW)/75f);
               return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="+px+"'><style>"+fontCss
                 +"html,body{margin:0;background:#fff;color:#000;-webkit-text-size-adjust:none}.sheet{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}"
                 +"div.a{position:absolute;box-sizing:border-box}div.l{position:absolute;white-space:pre;transform-origin:0 50%}i{display:inline-block;font-style:normal;letter-spacing:0;text-align:center;text-indent:0;text-decoration:inherit}em{font-style:inherit}img{position:absolute}"
@@ -222,12 +225,22 @@ jobs:
               if(cold!=null){columns=Math.max(1,Math.min(8,(u16(cold.d,4)>>2)&255));colGap=u16(cold.d,6);}
               colW=(pageW-ml-mr-colGap*(columns-1))/columns;
               bodyH=pageH-mt-mb;
+              split=columns==2&&pageW>pageH;
             }
             static String id(Rec c){
               if(c.d.length<4)return "";
               return ""+(char)c.d[3]+(char)c.d[2]+(char)c.d[1]+(char)c.d[0];
             }
+            // 반 접이 4면: 표지(오른쪽 면의 큰 그림)를 맨 앞으로
+            void booklet(){
+              if(!split||panels.size()!=4)return;
+              boolean outerLast=pictured.contains(panels.get(3)),outerFirst=pictured.contains(panels.get(1));
+              if(outerLast==outerFirst)return;
+              Collections.rotate(panels,outerLast?1:-1);
+            }
+            int colX(int col){return ml+(split?0:(col%columns)*(colW+colGap));}
             StringBuilder panel(int col){
+              if(!split)col/=columns;
               while(panels.size()<=col&&panels.size()<500)panels.add(new StringBuilder());
               return panels.get(Math.min(col,panels.size()-1));
             }
@@ -264,7 +277,7 @@ jobs:
                 int y=cursor.getOrDefault(objCol,0),top=y+c.mt+Math.max(0,c.vOff);
                 if(top+c.h>bodyH+300&&y>0){objCol++;y=cursor.getOrDefault(objCol,0);top=y+c.mt+Math.max(0,c.vOff);}
                 top=Math.max(0,Math.min(top,Math.max(0,bodyH-c.h)));
-                object(panel(objCol),c,ml+across(c,colW),mt+top);
+                object(panel(objCol),c,colX(objCol)+across(c,colW),mt+top);
                 int end=top+c.h+c.mb;
                 cursor.put(objCol,end);objectEnd.put(objCol,end);
               }
@@ -279,17 +292,17 @@ jobs:
                 if(snap>=0){textCol=snap;lastY=-1;}
                 else if(lastY>=0&&y+100<lastY)textCol++;
                 lastY=y;
-                line(panel(textCol),p,segs,i,ml+segs[i][6],mt+y,objects);
+                line(panel(textCol),p,segs,i,colX(textCol)+segs[i][6],mt+y,objects);
                 cursor.put(textCol,Math.max(cursor.getOrDefault(textCol,0),y+segs[i][2]+Math.max(0,segs[i][5])));
                 if(i==0){anchorCol=textCol;anchorY=y;}
               }
               // 3) 어울림·글 앞뒤 개체
               for(Ctrl c:objects)if(c.floating()&&!(c.wrap()==1&&((c.prop>>>3)&3)==2)){
                 int vr=(c.prop>>>3)&3,hr=(c.prop>>>8)&3;
-                int x=hr==0?across(c,pageW):ml+across(c,colW);
+                int x=hr==0?across(c,pageW):colX(anchorCol)+across(c,colW);
                 int y=vr==0?c.vOff:vr==1?mt+c.vOff:mt+anchorY+c.vOff;
                 int col=anchorCol;
-                if(hr==0){
+                if(hr==0&&split){
                   int page=anchorCol/columns,index=Math.max(0,Math.min(columns-1,(x-ml)/Math.max(1,colW+colGap)));
                   col=page*columns+index;x-=index*(colW+colGap);
                 }
@@ -436,6 +449,7 @@ jobs:
                 String name=String.format(Locale.US,"BinData/BIN%04X.%s",storage,ext);
                 byte[] data=files.get(name);
                 if(data==null)return;
+                if((long)c.w*c.h>(long)colW*bodyH*15/100)pictured.add(out);
                 int mode=(u16(d,0)>>>4)&3;
                 if(mode==1||(mode==0&&compressed))try{data=stream(name,true);}catch(IOException raw){}
                 String type=ext.equalsIgnoreCase("png")?"png":ext.equalsIgnoreCase("gif")?"gif":ext.equalsIgnoreCase("bmp")?"bmp":"jpeg";
@@ -693,7 +707,7 @@ jobs:
                 else if(w==1)pick(true);
                 else if(w==2){keep=!keep;save();}
                 else if(w==3){File[] fs=getCacheDir().listFiles();if(fs!=null)for(File f:fs)if(f.getName().startsWith("haks-"))f.delete();Toast.makeText(this,"캐시 정리 완료",Toast.LENGTH_SHORT).show();}
-                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.2\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
+                else new AlertDialog.Builder(this).setMessage("Haks Viewer v0.10.3\n내장 글꼴: Noto Sans KR / Noto Serif KR (SIL OFL)").setPositiveButton("확인",null).show();
               }).show();
             }
             void error(Throwable e){new AlertDialog.Builder(this).setTitle("문서 열기 오류").setMessage(String.valueOf(e.getMessage())).setPositiveButton("확인",null).show();}
@@ -1640,7 +1654,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.2-APK
+          name: Haks-Viewer-v0.10.3-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
