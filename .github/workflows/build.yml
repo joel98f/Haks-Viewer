@@ -42,7 +42,7 @@ jobs:
           done
       - name: Create Android project
         run: |
-          mkdir -p app/src/main/java/com/haks/viewer app/src/main/res/drawable
+          mkdir -p app/src/main/java/com/haks/viewer app/src/main/java/android/print app/src/main/res/drawable
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
