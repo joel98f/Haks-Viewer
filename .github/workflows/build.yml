@@ -32,11 +32,11 @@ jobs:
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          if [ ! -f "$SDK/platforms/android-34/android.jar" ] || [ ! -x "$SDK/build-tools/34.0.0/aapt2" ]; then
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || [ ! -x "$SDK/build-tools/34.0.0/aapt2" ]; then
             MANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
             test -n "$MANAGER"
             yes | "$MANAGER" --sdk_root="$SDK" --licenses || true
-            "$MANAGER" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0"
+            "$MANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;34.0.0"
           fi
 
       - name: Download fonts
@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.10
+      - name: Restore v0.10.3 source and create v0.10.11
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 28")
-          updated = updated.replace("0.10.3", "0.10.10")
+          updated = updated.replace("versionCode 21", "versionCode 29")
+          updated = updated.replace("0.10.3", "0.10.11")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -657,8 +657,181 @@ jobs:
                   'if(keepOffset){scroller.forceFinished(true);clamp();}else post(()->jump(keepPage));')
               return src
 
+          PASSWORD_PDF = r'''
+                              void closePdfFd(ParcelFileDescriptor fd){
+                                if(fd!=null)try{fd.close();}catch(IOException ignored){}
+                              }
+
+                              PdfRenderer nativePdf(ParcelFileDescriptor fd,String password)throws IOException{
+                                try{
+                                  if(password!=null&&Build.VERSION.SDK_INT>=35){
+                                    android.graphics.pdf.LoadParams params=new android.graphics.pdf.LoadParams.Builder()
+                                      .setPassword(password).build();
+                                    return new PdfRenderer(fd,params);
+                                  }
+                                  return new PdfRenderer(fd);
+                                }catch(IOException|RuntimeException|Error e){closePdfFd(fd);throw e;}
+                              }
+
+                              PdfRenderer passwordPdf(File encrypted,String password)throws IOException{
+                                if(password==null||Build.VERSION.SDK_INT>=35){
+                                  return nativePdf(ParcelFileDescriptor.open(encrypted,ParcelFileDescriptor.MODE_READ_ONLY),password);
+                                }
+
+                                // Android 8-14 fallback: only a supplied valid password can open the PDF.
+                                // The original encrypted file is not changed. Unlink the private output
+                                // BEFORE writing decrypted bytes, then render through its open descriptor.
+                                com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(getApplicationContext());
+                                File clear=File.createTempFile("haks-private-",".pdf",getCacheDir());
+                                ParcelFileDescriptor fd=null;
+                                try(FileOutputStream out=new FileOutputStream(clear)){
+                                  fd=ParcelFileDescriptor.open(clear,ParcelFileDescriptor.MODE_READ_ONLY);
+                                  if(!clear.delete())throw new IOException("임시 파일을 안전하게 열 수 없습니다.");
+                                  try(com.tom_roush.pdfbox.pdmodel.PDDocument doc=
+                                        com.tom_roush.pdfbox.pdmodel.PDDocument.load(
+                                          encrypted,password,
+                                          com.tom_roush.pdfbox.io.MemoryUsageSetting.setupMainMemoryOnly(64L*1024L*1024L))){
+                                    doc.setAllSecurityToBeRemoved(true);
+                                    doc.save(out);
+                                  }
+                                }catch(IOException|RuntimeException|Error e){
+                                  closePdfFd(fd);clear.delete();throw e;
+                                }
+                                // The descriptor remains seekable after the private file was unlinked.
+                                return nativePdf(fd,null);
+                              }
+
+                              void openPdf(Uri u){
+                                int id=token;
+                                TextView loading=t("PDF 읽는 중…",15,muted,false);
+                                loading.setPadding(dp(16),dp(16),dp(16),dp(16));root.addView(loading);
+                                new Thread(()->{
+                                  File f=null;
+                                  try{
+                                    f=File.createTempFile("haks-",".pdf",getCacheDir());
+                                    try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(f)){
+                                      if(in==null)throw new IOException("파일 접근 실패");
+                                      byte[] b=new byte[16384];long total=0;int n;
+                                      while((n=in.read(b))!=-1){total+=n;if(total>200000000)throw new IOException("PDF 용량 제한 초과");out.write(b,0,n);}
+                                    }
+                                    File ready=f;
+                                    runOnUiThread(()->{
+                                      if(id!=token||isFinishing()||isDestroyed()){ready.delete();return;}
+                                      temp=ready;
+                                      loadPdf(ready,loading,id,null);
+                                    });
+                                  }catch(Exception|OutOfMemoryError e){
+                                    if(f!=null)f.delete();
+                                    runOnUiThread(()->{if(id==token)loading.setText("PDF 오류: "+e.getMessage());});
+                                  }
+                                }).start();
+                              }
+
+                              void loadPdf(File file,TextView loading,int id,String password){
+                                if(id!=token||isFinishing()||isDestroyed())return;
+                                loading.setOnClickListener(null);loading.setClickable(false);
+                                loading.setText(password==null?"PDF 읽는 중…":"비밀번호 확인 중…");
+                                new Thread(()->{
+                                  PdfRenderer doc=null;
+                                  try{
+                                    doc=passwordPdf(file,password);
+                                    int count=doc.getPageCount();
+                                    if(count<=0)throw new IOException("표시할 PDF 페이지가 없습니다.");
+                                    float[] ratios=new float[count];
+                                    for(int i=0;i<ratios.length;i++)try(PdfRenderer.Page p=doc.openPage(i)){
+                                      ratios[i]=(float)p.getHeight()/Math.max(1,p.getWidth());
+                                    }
+                                    final PdfRenderer readyDoc=doc;
+                                    doc=null;
+                                    runOnUiThread(()->{
+                                      if(id!=token||isFinishing()||isDestroyed()){readyDoc.close();return;}
+                                      pdf=readyDoc;root.removeView(loading);pdfUI(ratios);
+                                    });
+                                  }catch(SecurityException|com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException e){
+                                    if(doc!=null)try{doc.close();}catch(RuntimeException ignored){}
+                                    boolean retry=password!=null;
+                                    runOnUiThread(()->{
+                                      if(id==token&&!isFinishing()&&!isDestroyed())
+                                        askPdfPassword(file,loading,id,retry);
+                                    });
+                                  }catch(Exception|LinkageError|OutOfMemoryError e){
+                                    if(doc!=null)try{doc.close();}catch(RuntimeException ignored){}
+                                    runOnUiThread(()->{
+                                      if(id==token){
+                                        loading.setText("PDF를 열지 못했습니다.\n"+(e instanceof OutOfMemoryError?"문서의 크기가 너무 큽니다.":String.valueOf(e.getMessage())));
+                                        loading.setOnClickListener(v->loadPdf(file,loading,id,null));
+                                        loading.setClickable(true);
+                                      }
+                                    });
+                                  }
+                                }).start();
+                              }
+
+                              void passwordCancelled(File file,TextView loading,int id){
+                                if(id!=token)return;
+                                loading.setText("암호로 보호된 PDF\n탭하여 비밀번호 입력");
+                                loading.setOnClickListener(v->askPdfPassword(file,loading,id,false));
+                                loading.setClickable(true);
+                              }
+
+                              void askPdfPassword(File file,TextView loading,int id,boolean retry){
+                                if(id!=token||isFinishing()||isDestroyed())return;
+                                loading.setText("암호로 보호된 PDF");
+                                loading.setOnClickListener(null);loading.setClickable(false);
+                                LinearLayout area=col();area.setPadding(dp(20),dp(4),dp(20),0);
+                                EditText input=new EditText(this);
+                                input.setSingleLine(true);input.setHint("PDF 비밀번호");
+                                input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                                input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                                input.setSaveEnabled(false);
+                                input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                                  |android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+                                area.addView(input,new LinearLayout.LayoutParams(-1,-2));
+                                AlertDialog dialog=new AlertDialog.Builder(this)
+                                  .setTitle("PDF 비밀번호 입력")
+                                  .setMessage(retry?"비밀번호가 일치하지 않거나 지원하지 않는 암호 형식입니다. 확인 후 다시 입력해 주세요.":"이 PDF는 비밀번호가 필요합니다.")
+                                  .setView(area)
+                                  .setNegativeButton("취소",(d,w)->{input.getText().clear();passwordCancelled(file,loading,id);})
+                                  .setPositiveButton("열기",(d,w)->{
+                                    String password=input.getText().toString();
+                                    input.getText().clear();
+                                    loadPdf(file,loading,id,password);
+                                  }).create();
+                                dialog.setOnCancelListener(d->{input.getText().clear();passwordCancelled(file,loading,id);});
+                                input.setOnEditorActionListener((v,action,event)->{
+                                  if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){
+                                    Button positive=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                                    if(positive!=null)positive.performClick();
+                                    return true;
+                                  }
+                                  return false;
+                                });
+                                dialog.show();input.requestFocus();
+                                if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+                              }
+          '''
+
+
+          def upgrade_password_pdf(src):
+              # The whole old openPdf body is replaced; no duplicate loading methods.
+              return replace_java_region(
+                  src,"void openPdf(Uri u){","void pdfUI(float[] ratios){",PASSWORD_PDF
+              )
+
+          def upgrade_pdf_gradle(src):
+              src=ui_replace(src,"version '8.5.2'","version '8.6.1'")
+              src=ui_replace(src,"compileSdk 34","compileSdk 35")
+              src=ui_replace(src,
+                  "implementation 'org.apache.poi:poi:5.2.5'",
+                  "implementation 'org.apache.poi:poi:5.2.5'; implementation 'com.tom-roush:pdfbox-android:2.0.27.0'")
+              return src
+
+          updated=set_heredoc(updated,"app/build.gradle",upgrade_pdf_gradle(extract("app/build.gradle")))
+          updated=updated.replace("platforms/android-34/android.jar","platforms/android-35/android.jar")
+          updated=updated.replace('"platforms;android-34"','"platforms;android-35"')
+
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
-          updated = set_heredoc(updated, main_path, upgrade_ui(upgrade_main(extract(main_path))))
+          updated = set_heredoc(updated, main_path, upgrade_password_pdf(upgrade_ui(upgrade_main(extract(main_path)))))
 
           def replace_exact(source, old, new, label):
               if source.count(old) != 1:
@@ -742,7 +915,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.10-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.11-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -770,8 +943,13 @@ jobs:
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 28" in gradle
-          assert "versionName '0.10.10'" in gradle
+          assert "versionCode 29" in gradle
+          assert "compileSdk 35" in gradle
+          assert "pdfbox-android:2.0.27.0" in gradle
+          assert "setPassword(password)" in docx
+          assert "askPdfPassword(" in docx
+          assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
+          assert "versionName '0.10.11'" in gradle
           print("Source validation passed")
           PY
 
@@ -805,7 +983,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.10-APK
+          name: Haks-Viewer-v0.10.11-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -814,7 +992,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.10-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.10-full.yml
+          name: Haks-Viewer-v0.10.11-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.11-full.yml
           retention-days: 30
           if-no-files-found: warn
