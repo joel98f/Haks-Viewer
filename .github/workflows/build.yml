@@ -92,7 +92,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.14
+      - name: Restore v0.10.3 source and create v0.10.15
         run: |
           python3 - <<'PY'
           import os
@@ -162,8 +162,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 32")
-          updated = updated.replace("0.10.3", "0.10.14")
+          updated = updated.replace("versionCode 21", "versionCode 33")
+          updated = updated.replace("0.10.3", "0.10.15")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -913,8 +913,187 @@ jobs:
           updated=updated.replace("platforms/android-34/android.jar","platforms/android-35/android.jar")
           updated=updated.replace('"platforms;android-34"','"platforms;android-35"')
 
+          SPLIT_SOURCE=r'''
+            static int[] splitPages(String raw,int count){
+              if(count<1||raw==null||raw.length()>4096)throw new IllegalArgumentException();
+              String cleaned=raw.replace('，',',').replace('–','-').replace('~','-').trim();
+              BitSet selection=new BitSet();
+              for(String item:cleaned.split(",",-1)){
+                String[] ends=item.split("-",-1);
+                if(ends.length>2)throw new IllegalArgumentException();
+                for(String end:ends)if(!end.trim().matches("[0-9]{1,9}"))throw new IllegalArgumentException();
+                int a=Integer.parseInt(ends[0].trim()),b=Integer.parseInt(ends[ends.length-1].trim());
+                if(a<1||b<a||b>count)throw new IllegalArgumentException();
+                selection.set(a-1,b);
+              }
+              int[] result=new int[selection.cardinality()];
+              int j=0;
+              for(int i=selection.nextSetBit(0);i>=0;i=selection.nextSetBit(i+1))result[j++]=i;
+              if(j==0)throw new IllegalArgumentException();
+              return result;
+            }
+
+            static final int SPLIT_SAVE=602;
+            FileInputStream splitInput;
+            boolean splitting,needsPdfPassword;
+            void discardSplit(){
+              if(splitInput!=null)try{splitInput.close();}catch(IOException ignored){}
+              splitInput=null;splitting=false;needsPdfPassword=false;
+            }
+            void splitDialog(){
+              if(pageView==null||temp==null)return;
+              if(splitting){Toast.makeText(this,"PDF를 저장하고 있습니다.",Toast.LENGTH_SHORT).show();return;}
+              int count=pageView.ratios.length,here=page+1;
+              LinearLayout box=col();box.setPadding(dp(22),dp(12),dp(22),0);
+              int ink=0xff202a37;
+              box.addView(t("현재 "+here+"쪽  /  총 "+count+"쪽",14,ink,true));
+              EditText range=new EditText(this);range.setSingleLine();range.setText(""+here);range.selectAll();
+              range.setHint("예: 1-3, 5, 8-10");range.setContentDescription("저장할 페이지 범위");
+              box.addView(range);
+              TextView summary=t("",14,ink,true);
+              box.addView(summary);gap(box,6);
+              box.addView(t("예: 1-3, 5, 8-10\n중복된 쪽은 한 번만, 원본 순서대로 저장합니다.",13,0xff48566b,false));
+              gap(box,8);
+              LinearLayout quick=row();
+              weight(quick,button("현재 쪽",0xffe5edff,0xff2859d4,()->range.setText(""+here)));
+              weight(quick,button("처음부터",0xffe5edff,0xff2859d4,()->range.setText("1-"+here)));
+              weight(quick,button("끝까지",0xffe5edff,0xff2859d4,()->range.setText(here+"-"+count)));
+              box.addView(quick);
+              EditText pass=new EditText(this);
+              if(needsPdfPassword){
+                pass.setHint("원본 PDF 비밀번호");pass.setSingleLine();
+                pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                pass.setSaveEnabled(false);pass.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                box.addView(pass);
+              }
+              gap(box,8);box.addView(t("새 PDF는 암호 없이 저장됩니다. 주석과 입력 양식은 포함되지 않습니다.",13,0xff984325,false));
+              ScrollView scroll=new ScrollView(this);scroll.addView(box);
+              AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PDF 분할").setView(scroll)
+                .setNegativeButton("취소",null).setPositiveButton("다른 이름으로 저장",null).create();
+              dialog.setOnDismissListener(d->pass.getText().clear());
+              dialog.show();
+              Button saveButton=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+              Runnable check=()->{
+                try{
+                  int n=splitPages(range.getText().toString(),count).length;
+                  summary.setText(n+"쪽 선택 · PDF 1개");saveButton.setEnabled(true);
+                }catch(IllegalArgumentException bad){
+                  summary.setText("1~"+count+" 사이의 쪽 번호와 범위를 확인하세요.");saveButton.setEnabled(false);
+                }
+              };
+              range.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+                public void onTextChanged(CharSequence s,int a,int b,int c){check.run();}
+                public void afterTextChanged(Editable e){}
+              });
+              check.run();
+              saveButton.setOnClickListener(v->{
+                if(splitting||pageView==null)return;
+                String pw=pass.getText().toString();
+                if(needsPdfPassword&&pw.isEmpty()){pass.setError("비밀번호를 입력하세요.");return;}
+                int[] pages=splitPages(range.getText().toString(),count);
+                dialog.dismiss();
+                prepareSplit(temp,pages,pw);
+              });
+            }
+
+            FileInputStream makeSplit(File original,int[] pages,String pw)throws IOException{
+              com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(getApplicationContext());
+              File stage=File.createTempFile("haks-split-",".pdf",getCacheDir());
+              FileInputStream readBack=null;
+              boolean ok=false;
+              try{
+                try(FileOutputStream bytes=new FileOutputStream(stage)){
+                  readBack=new FileInputStream(stage);
+                  if(!stage.delete())throw new IOException("임시 파일 준비 실패");
+                  try(com.tom_roush.pdfbox.pdmodel.PDDocument src=com.tom_roush.pdfbox.pdmodel.PDDocument.load(
+                          original,pw,com.tom_roush.pdfbox.io.MemoryUsageSetting.setupMainMemoryOnly(67108864L));
+                      com.tom_roush.pdfbox.pdmodel.PDDocument dst=new com.tom_roush.pdfbox.pdmodel.PDDocument()){
+                    if(src.isEncrypted()&&(!src.getCurrentAccessPermission().canExtractContent()||
+                        !src.getCurrentAccessPermission().canAssembleDocument()))throw new SecurityException();
+                    for(int index:pages){
+                      com.tom_roush.pdfbox.pdmodel.PDPage from=src.getPage(index);
+                      com.tom_roush.pdfbox.pdmodel.PDPage copy=dst.importPage(from);
+                      copy.setResources(from.getResources());copy.setRotation(from.getRotation());
+                      copy.setMediaBox(from.getMediaBox());copy.setCropBox(from.getCropBox());
+                      copy.getCOSObject().removeItem(com.tom_roush.pdfbox.cos.COSName.ANNOTS);
+                      copy.getCOSObject().removeItem(com.tom_roush.pdfbox.cos.COSName.AA);
+                    }
+                    dst.save(bytes);
+                  }
+                }
+                ok=true;return readBack;
+              }finally{
+                if(!ok&&readBack!=null)try{readBack.close();}catch(IOException ignored){}
+                stage.delete();
+              }
+            }
+            void prepareSplit(File original,int[] pages,String pw){
+              int id=token;splitting=true;
+              String name=current.optString("name","document.pdf");
+              int dot=name.lastIndexOf('.');
+              String title=(dot>0?name.substring(0,dot):name)+"_분할_"+(pages[0]+1)+(pages.length==1?"쪽":"쪽_외"+(pages.length-1)+"쪽")+".pdf";
+              Toast.makeText(this,"선택한 "+pages.length+"쪽을 준비합니다.",Toast.LENGTH_SHORT).show();
+              new Thread(()->{
+                FileInputStream result;
+                try{result=makeSplit(original,pages,pw);}
+                catch(Exception|OutOfMemoryError|LinkageError ex){
+                  runOnUiThread(()->{
+                    if(id!=token||isDestroyed()||isFinishing())return;
+                    splitting=false;
+                    if(ex instanceof com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException){
+                      needsPdfPassword=true;
+                      Toast.makeText(this,"원본 PDF 비밀번호를 확인하세요.",Toast.LENGTH_LONG).show();
+                      splitDialog();
+                    }else error(new IOException(ex instanceof SecurityException?"이 PDF는 페이지 추출 또는 재구성이 제한되어 있습니다.":"PDF 분할 실패. 파일 상태를 확인하거나 선택한 쪽 수를 줄여 주세요."));
+                  });return;
+                }
+                runOnUiThread(()->{
+                  if(id!=token||isFinishing()||isDestroyed()){try{result.close();}catch(IOException ignored){}return;}
+                  splitInput=result;
+                  try{
+                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                      .setType("application/pdf").putExtra(Intent.EXTRA_TITLE,title),SPLIT_SAVE);
+                  }catch(RuntimeException ex){splitInput=null;splitting=false;try{result.close();}catch(IOException ignored){}error(ex);}
+                });
+              }).start();
+            }
+            void finishSplit(Uri target){
+              FileInputStream prepared=splitInput;
+              if(prepared==null)return;
+              splitInput=null;
+              if(target==null||current==null||target.toString().equals(current.optString("uri"))){
+                splitting=false;try{prepared.close();}catch(IOException ignored){}
+                if(target!=null)error(new IOException("다른 파일 이름을 선택하세요."));
+                return;
+              }
+              int id=token;
+              new Thread(()->{
+                boolean saved=false;
+                try(InputStream in=prepared;OutputStream out=getContentResolver().openOutputStream(target,"w")){
+                  if(out==null)throw new IOException();
+                  byte[] buffer=new byte[32768];int n;
+                  while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+                  out.flush();saved=true;
+                }catch(Exception e){saved=false;}
+                final boolean done=saved;
+                runOnUiThread(()->{
+                  if(id==token)splitting=false;
+                  Toast.makeText(getApplicationContext(),done?"분할 PDF를 저장했습니다.":"저장 실패. 저장 공간과 파일을 확인하세요.",Toast.LENGTH_LONG).show();
+                });
+              }).start();
+            }
+          '''
+          def upgrade_split(src):
+              src=ui_replace(src,'weight(tools,button("−",card,fg,()->view.zoomButton(-.25f)));','weight(tools,button("PDF 분할",soft,blue,this::splitDialog));')
+              src=ui_replace(src,'weight(tools,button("+",card,fg,()->view.zoomButton(.25f)));','')
+              src=ui_replace(src,'super.onActivityResult(r,c,d);','super.onActivityResult(r,c,d);if(r==SPLIT_SAVE){finishSplit(c==RESULT_OK&&d!=null?d.getData():null);return;}')
+              src=ui_replace(src,'pdf=readyDoc;root.removeView(loading);','needsPdfPassword=password!=null;pdf=readyDoc;root.removeView(loading);')
+              src=ui_replace(src,'void closeViewers(){','void closeViewers(){discardSplit();')
+              return ui_replace(src,'void pdfUI(float[] ratios){',SPLIT_SOURCE+'  void pdfUI(float[] ratios){')
+
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
-          updated = set_heredoc(updated, main_path, upgrade_password_pdf(upgrade_ui(upgrade_main(extract(main_path)))))
+          updated = set_heredoc(updated, main_path, upgrade_split(upgrade_password_pdf(upgrade_ui(upgrade_main(extract(main_path))))))
 
           def replace_exact(source, old, new, label):
               if source.count(old) != 1:
@@ -1080,7 +1259,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.14-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.15-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -1111,13 +1290,16 @@ jobs:
           assert "applicationId 'com.haks.viewer'" in gradle
           assert 'getCacheDir().listFiles()' not in docx
           assert 'schedulePositionSave()' in docx
-          assert "versionCode 32" in gradle
+          assert "this::splitDialog" in docx and "Intent.ACTION_CREATE_DOCUMENT" in docx
+          assert "view.zoomButton(.25f)" not in docx and "view.zoomButton(-.25f)" not in docx
+          assert "view.zoomButton(1-view.zoom)" in docx
+          assert "versionCode 33" in gradle
           assert "compileSdk 35" in gradle
           assert "pdfbox-android:2.0.27.0" in gradle
           assert "setPassword(password)" in docx
           assert "askPdfPassword(" in docx
           assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
-          assert "versionName '0.10.14'" in gradle
+          assert "versionName '0.10.15'" in gradle
           print("Source validation passed")
           PY
 
@@ -1154,7 +1336,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.14-APK
+          name: Haks-Viewer-v0.10.15-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -1163,8 +1345,8 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.14-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.14-full.yml
+          name: Haks-Viewer-v0.10.15-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.15-full.yml
           retention-days: 30
           if-no-files-found: warn
 
