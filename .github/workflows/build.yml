@@ -27,6 +27,45 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Prepare persistent signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.HAKS_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          for NAME in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!NAME:-}" ]; then
+              echo "::error::Missing repository secret $NAME. A persistent signing key is required for APK updates."
+              exit 1
+            fi
+          done
+          umask 077
+          KS="$RUNNER_TEMP/haks-signing.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
+          test -s "$KS"
+          keytool -list -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD > /dev/null
+          CERT=$(keytool -exportcert -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | awk '{print $1}')
+          if ! [[ "$CERT" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Cannot read signing certificate fingerprint."
+            exit 1
+          fi
+          if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
+            EXPECTED=$(printf '%s' "$EXPECTED_SIGNER_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+            if [ "$EXPECTED" != "$CERT" ]; then
+              echo "::error::The signing certificate has changed. Use the original signing keystore."
+              exit 1
+            fi
+          fi
+          echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          echo "SIGNING_CERT_SHA256=$CERT" >> "$GITHUB_ENV"
+          echo "Persistent signing certificate SHA-256: $CERT"
+          if [ -z "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "::notice::Optional: pin this public fingerprint as repository variable HAKS_SIGNER_SHA256 to prevent accidental key changes."
+          fi
+
       - name: Prepare SDK
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -53,7 +92,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.11
+      - name: Restore v0.10.3 source and create v0.10.12
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +162,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 29")
-          updated = updated.replace("0.10.3", "0.10.11")
+          updated = updated.replace("versionCode 21", "versionCode 30")
+          updated = updated.replace("0.10.3", "0.10.12")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -911,11 +950,93 @@ jobs:
               destination.write_text(extract(path), encoding="utf-8")
               print("Created", path)
 
+          STRICT_SIGNING = r'''
+                - name: Prepare persistent signing key
+                  env:
+                    KEYSTORE_BASE64: __HAKS_EXPR_OPEN__ secrets.KEYSTORE_BASE64 }}
+                    KEYSTORE_PASSWORD: __HAKS_EXPR_OPEN__ secrets.KEYSTORE_PASSWORD }}
+                    KEY_ALIAS: __HAKS_EXPR_OPEN__ secrets.KEY_ALIAS }}
+                    KEY_PASSWORD: __HAKS_EXPR_OPEN__ secrets.KEY_PASSWORD }}
+                    EXPECTED_SIGNER_SHA256: __HAKS_EXPR_OPEN__ vars.HAKS_SIGNER_SHA256 }}
+                  run: |
+                    set -euo pipefail
+                    for NAME in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+                      if [ -z "${!NAME:-}" ]; then
+                        echo "::error::Missing repository secret $NAME. A persistent signing key is required for APK updates."
+                        exit 1
+                      fi
+                    done
+                    umask 077
+                    KS="$RUNNER_TEMP/haks-signing.jks"
+                    printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
+                    test -s "$KS"
+                    keytool -list -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD > /dev/null
+                    CERT=$(keytool -exportcert -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | awk '{print $1}')
+                    if ! [[ "$CERT" =~ ^[a-f0-9]{64}$ ]]; then
+                      echo "::error::Cannot read signing certificate fingerprint."
+                      exit 1
+                    fi
+                    if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
+                      EXPECTED=$(printf '%s' "$EXPECTED_SIGNER_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+                      if [ "$EXPECTED" != "$CERT" ]; then
+                        echo "::error::The signing certificate has changed. Use the original signing keystore."
+                        exit 1
+                      fi
+                    fi
+                    echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+                    echo "SIGNING_CERT_SHA256=$CERT" >> "$GITHUB_ENV"
+                    echo "Persistent signing certificate SHA-256: $CERT"
+                    if [ -z "$EXPECTED_SIGNER_SHA256" ]; then
+                      echo "::notice::Optional: pin this public fingerprint as repository variable HAKS_SIGNER_SHA256 to prevent accidental key changes."
+                    fi
+
+          '''
+
+          VERIFY_SIGNING = r'''
+                - name: Verify APK signing certificate
+                  run: |
+                    set -euo pipefail
+                    APK=app/build/outputs/apk/debug/app-debug.apk
+                    SIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+                    test -x "$SIGNER"
+                    REPORT=$("$SIGNER" verify --print-certs "$APK")
+                    ACTUAL=$(printf '%s\n' "$REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+                    if [ "$ACTUAL" != "$SIGNING_CERT_SHA256" ]; then
+                      echo "::error::The APK is not signed with the configured persistent key."
+                      exit 1
+                    fi
+                    echo "APK signing certificate verified: $ACTUAL"
+
+          '''
+
+          CLEANUP_SIGNING = r'''
+
+                - name: Remove runner signing key
+                  if: __HAKS_EXPR_OPEN__ always() }}
+                  run: |
+                    rm -f "$RUNNER_TEMP/haks-signing.jks"
+          '''
+
+
+          def upgrade_signing_workflow(src):
+              first=src.index("      - name: Prepare signing key\n")
+              next_step=src.index("      - name: Build APK\n",first)
+              src=src[:first]+src[next_step:]
+              marker="      - name: Prepare SDK\n"
+              if src.count(marker)!=1:raise SystemExit("Cannot locate SDK preparation")
+              src=src.replace(marker,STRICT_SIGNING.replace("__HAKS_EXPR_OPEN__", "$" + "{{").lstrip("\n")+marker,1)
+              marker="      - name: Verify fonts in APK\n"
+              if src.count(marker)!=1:raise SystemExit("Cannot locate APK verification")
+              src=src.replace(marker,VERIFY_SIGNING.lstrip("\n")+marker,1)
+              return src.rstrip()+"\n"+CLEANUP_SIGNING.replace("__HAKS_EXPR_OPEN__", "$" + "{{")
+
+          updated=upgrade_signing_workflow(updated)
+
           # Export the complete, self-contained workflow, with all original
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.11-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.12-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -943,26 +1064,15 @@ jobs:
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 29" in gradle
+          assert "versionCode 30" in gradle
           assert "compileSdk 35" in gradle
           assert "pdfbox-android:2.0.27.0" in gradle
           assert "setPassword(password)" in docx
           assert "askPdfPassword(" in docx
           assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
-          assert "versionName '0.10.11'" in gradle
+          assert "versionName '0.10.12'" in gradle
           print("Source validation passed")
           PY
-
-      - name: Prepare signing key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -di > "$RUNNER_TEMP/haks.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/haks.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::KEYSTORE_BASE64 secret is missing. Using a temporary debug key; updates will not install over the previous APK."
-          fi
 
       - name: Build APK
         env:
@@ -972,6 +1082,20 @@ jobs:
         run: |
           gradle assembleDebug --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/
+
+      - name: Verify APK signing certificate
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          SIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          test -x "$SIGNER"
+          REPORT=$("$SIGNER" verify --print-certs "$APK")
+          ACTUAL=$(printf '%s\n' "$REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+          if [ "$ACTUAL" != "$SIGNING_CERT_SHA256" ]; then
+            echo "::error::The APK is not signed with the configured persistent key."
+            exit 1
+          fi
+          echo "APK signing certificate verified: $ACTUAL"
 
       - name: Verify fonts in APK
         run: |
@@ -983,7 +1107,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.11-APK
+          name: Haks-Viewer-v0.10.12-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -992,7 +1116,12 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.11-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.11-full.yml
+          name: Haks-Viewer-v0.10.12-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.12-full.yml
           retention-days: 30
           if-no-files-found: warn
+
+      - name: Remove runner signing key
+        if: ${{ always() }}
+        run: |
+          rm -f "$RUNNER_TEMP/haks-signing.jks"
