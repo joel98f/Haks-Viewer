@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.8
+      - name: Restore v0.10.3 source and create v0.10.10
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 26")
-          updated = updated.replace("0.10.3", "0.10.8")
+          updated = updated.replace("versionCode 21", "versionCode 28")
+          updated = updated.replace("0.10.3", "0.10.10")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -388,6 +388,32 @@ jobs:
               return workflow_text[:m.end()] + "\n" + code + "\n" + workflow_text[end.start():]
 
           UI_HELPERS = r'''
+                      final List<View> readerMenus=new ArrayList<>();
+                      boolean readerMenusVisible=true;
+                      TextView readerMenuToggle;
+
+                      void addReaderMenu(View v,int height){
+                        root.addView(v,new LinearLayout.LayoutParams(-1,height));
+                        readerMenus.add(v);
+                        v.setVisibility(readerMenusVisible?View.VISIBLE:View.GONE);
+                      }
+                      void readerMenuDivider(){
+                        View line=new View(this);
+                        line.setBackgroundColor(dark?0xff334155:0xffe4e9f0);
+                        addReaderMenu(line,dp(1));
+                      }
+                      void setReaderMenusVisible(boolean show){
+                        if(!reading)return;
+                        readerMenusVisible=show;
+                        for(View v:readerMenus)v.setVisibility(show?View.VISIBLE:View.GONE);
+                        if(readerMenuToggle!=null){
+                          readerMenuToggle.setText(show?"메뉴 ▴":"메뉴 ▾");
+                          readerMenuToggle.setContentDescription(show?"메뉴바 숨기기":"메뉴바 보이기");
+                          readerMenuToggle.setTooltipText(show?"메뉴바 숨기기":"메뉴바 보이기");
+                          readerMenuToggle.setSelected(show);
+                        }
+                      }
+
                       GradientDrawable shape(int c,int r){
                         GradientDrawable d=new GradientDrawable();
                         d.setColor(c);d.setCornerRadius(dp(r));return d;
@@ -445,6 +471,7 @@ jobs:
                         getWindow().setStatusBarColor(reading?card:bg);
                         getWindow().setNavigationBarColor(reading?card:bg);
                         getWindow().getDecorView().setSystemUiVisibility(dark?0:8192|16);
+                        readerMenus.clear();readerMenusVisible=true;readerMenuToggle=null;
                         root=col();
                         if(reading)root.setPadding(0,0,0,0);
                         else root.setPadding(dp(14),dp(10),dp(14),dp(8));
@@ -568,6 +595,12 @@ jobs:
                         name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);
                         name.setContentDescription(o.optString("name"));
                         weight(h,name);
+                        readerMenuToggle=button("메뉴 ▴",card,blue,()->setReaderMenusVisible(!readerMenusVisible));
+                        readerMenuToggle.setTextSize(12);
+                        readerMenuToggle.setPadding(dp(3),0,dp(3),0);
+                        readerMenuToggle.setContentDescription("메뉴바 숨기기");
+                        readerMenuToggle.setTooltipText("메뉴바 숨기기");
+                        h.addView(readerMenuToggle,new LinearLayout.LayoutParams(dp(56),dp(44)));
                         TextView send=button("공유",soft,blue,()->share(o));
                         h.addView(send,new LinearLayout.LayoutParams(dp(60),dp(40)));
                         root.addView(h,new LinearLayout.LayoutParams(-1,dp(56)));
@@ -600,7 +633,7 @@ jobs:
               )
               # Make both document and PDF toolbars compact without changing callbacks.
               src=ui_replace(src,"LinearLayout tools=row();","LinearLayout tools=row();detailBar(tools);",2)
-              src=ui_replace(src,"root.addView(tools);","root.addView(tools,new LinearLayout.LayoutParams(-1,dp(50)));separator(root);",2)
+              src=ui_replace(src,"root.addView(tools);","addReaderMenu(tools,dp(50));readerMenuDivider();",2)
               src, n = re.subn(
                   r"LinearLayout nav=row\(\);\s*(?=nav\.addView\(button\(\"▲ 이전\")",
                   "LinearLayout nav=row();detailBar(nav);\n              ",src
@@ -608,7 +641,7 @@ jobs:
               if n!=1:raise SystemExit("Unexpected PDF bottom bar")
               src,n=re.subn(
                   r'(nav\.addView\(button\("▼ 다음",card,blue,\(\)->view\.jump\(page\+1\)\)\);)\s*root\.addView\(nav\);',
-                  r'\1 separator(root);root.addView(nav,new LinearLayout.LayoutParams(-1,dp(50)));',
+                  r'\1 readerMenuDivider();addReaderMenu(nav,dp(50));',
                   src
               )
               if n!=1:raise SystemExit("Unexpected PDF page navigation")
@@ -618,6 +651,10 @@ jobs:
                   'TextView loading=t("PDF 읽는 중…",16,fg,false);root.addView(loading);',
                   'TextView loading=t("PDF 읽는 중…",15,muted,false);loading.setPadding(dp(16),dp(16),dp(16),dp(16));root.addView(loading);'
               )
+              # Preserve PDF reading offset when hiding/showing the menu bars.
+              src=ui_replace(src,'int keepPage=page;','boolean keepOffset=placed&&w==ow;int keepPage=page;')
+              src=ui_replace(src,'post(()->jump(keepPage));',
+                  'if(keepOffset){scroller.forceFinished(true);clamp();}else post(()->jump(keepPage));')
               return src
 
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
@@ -705,7 +742,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.8-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.10-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -721,6 +758,11 @@ jobs:
           assert "void detailBar(LinearLayout l)" in docx
           assert "root.setPadding(0,0,0,0)" in docx
           assert "new RippleDrawable" in docx
+          assert "void setReaderMenusVisible(boolean show)" in docx
+          assert "addReaderMenu(tools,dp(50))" in docx
+          assert "keepOffset=placed&&w==ow" in docx
+          assert "setReaderFullScreen" not in docx
+          assert "SYSTEM_UI_FLAG_IMMERSIVE_STICKY" not in docx
           assert "min-height:0!important;padding-top:0!important;padding-bottom:0!important" in docx
           assert not re.search(r"(?m)^\s*booklet\(\);\s*$", hwp)
           assert "List<Map<Integer,Node>> at=new ArrayList<>();" in docx
@@ -728,8 +770,8 @@ jobs:
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 26" in gradle
-          assert "versionName '0.10.8'" in gradle
+          assert "versionCode 28" in gradle
+          assert "versionName '0.10.10'" in gradle
           print("Source validation passed")
           PY
 
@@ -763,7 +805,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.8-APK
+          name: Haks-Viewer-v0.10.10-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -772,7 +814,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.8-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.8-full.yml
+          name: Haks-Viewer-v0.10.10-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.10-full.yml
           retention-days: 30
           if-no-files-found: warn
