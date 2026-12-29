@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.5
+      - name: Restore v0.10.3 source and create v0.10.6
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 23")
-          updated = updated.replace("0.10.3", "0.10.5")
+          updated = updated.replace("versionCode 21", "versionCode 24")
+          updated = updated.replace("0.10.3", "0.10.6")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -273,13 +273,13 @@ jobs:
                           +Math.round(width*4/3)+"'><style>"+fontCss()
                           +"html{background:#eceef1}body{margin:0;color:#000;font-family:"+font
                           +";font-size:10pt;line-height:1.3;-webkit-text-size-adjust:none}"
-                          +".sheet{box-sizing:border-box;background:#fff;margin:0 auto 12px;overflow-wrap:anywhere}"
+                          +".sheet{box-sizing:border-box;background:#fff;margin:0 auto;overflow:visible;overflow-wrap:anywhere;border-bottom:1px solid #e1e4e8}"
                           +".sheet-body{column-fill:balance}.colbreak{break-after:column;-webkit-column-break-after:always}"
                           +".p{margin:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative;min-height:1em}"
                           +"table{border-collapse:collapse;table-layout:fixed;max-width:100%;break-inside:auto}td{vertical-align:top;overflow:hidden}"
                           +"img{max-width:100%;height:auto;vertical-align:bottom}"
                           +(font.contains("HaksSerif")?"table{width:100%}td{border:1px solid #777;padding:4px}":"")
-                          +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;break-after:page}.sheet:last-child{break-after:auto}}"
+                          +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;border:0;break-after:page}.sheet:last-child{break-after:auto}}"
                           +"</style></head><body>"+body+"</body></html>";
                       }
                       PageLayout hwpxLayout(Node section){
@@ -388,6 +388,70 @@ jobs:
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
           updated = set_heredoc(updated, main_path, upgrade_main(extract(main_path)))
 
+          def replace_exact(source, old, new, label):
+              if source.count(old) != 1:
+                  raise SystemExit("Unexpected HWP source: " + label)
+              return source.replace(old, new, 1)
+
+          def upgrade_hwp(source):
+              # Record each physical page's actual rendered vertical bounds.
+              source = replace_exact(
+                  source,
+                  "final Set<StringBuilder> pictured=new HashSet<>();",
+                  "final Set<StringBuilder> pictured=new HashSet<>();\n"
+                  "            final Map<StringBuilder,Integer> panelBottoms=new IdentityHashMap<>();",
+                  "page extents"
+              )
+              source = replace_exact(
+                  source,
+                  "panels.clear();pictured.clear();cursor.clear();objectEnd.clear();",
+                  "panels.clear();pictured.clear();panelBottoms.clear();cursor.clear();objectEnd.clear();",
+                  "section reset"
+              )
+              source = replace_exact(
+                  source,
+                  "pt(bodyH+mt+mb)",
+                  "pt(renderedPageHeight(panel))",
+                  "page height"
+              )
+              source = replace_exact(
+                  source,
+                  ".sheet{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}",
+                  ".sheet{position:relative;overflow:visible;margin:0 auto;border-bottom:1px solid #e1e4e8}",
+                  "continuous page CSS"
+              )
+              source = replace_exact(
+                  source,
+                  "int[] s=segs[n];",
+                  "int[] s=segs[n];\n"
+                  "              recordPanelBottom(out,(long)y+Math.max(s[2],s[3]));",
+                  "text line bounds"
+              )
+              source = replace_exact(
+                  source,
+                  "void object(StringBuilder out,Ctrl c,int x,int y){",
+                  "void recordPanelBottom(StringBuilder out,long bottom){\n"
+                  "              if(bottom>0)panelBottoms.merge(out,(int)Math.min(10000000L,bottom),Math::max);\n"
+                  "            }\n"
+                  "            int renderedPageHeight(StringBuilder out){\n"
+                  "              return Math.max(bodyH+mt+mb,panelBottoms.getOrDefault(out,0)+mb);\n"
+                  "            }\n"
+                  "            void object(StringBuilder out,Ctrl c,int x,int y){\n"
+                  "              recordPanelBottom(out,(long)y+Math.max(0,c.h));",
+                  "object bounds"
+              )
+              source = replace_exact(
+                  source,
+                  "for(int i=0;i<rows;i++)top[i+1]=top[i]+heights[i];",
+                  "for(int i=0;i<rows;i++)top[i+1]=top[i]+heights[i];\n"
+                  "              recordPanelBottom(out,(long)y+top[rows]);",
+                  "table bounds"
+              )
+              return source
+
+          hwp_path = "app/src/main/java/com/haks/viewer/HwpRenderer.java"
+          updated = set_heredoc(updated, hwp_path, upgrade_hwp(extract(hwp_path)))
+
           for path in paths:
               destination = Path(path)
               destination.parent.mkdir(parents=True, exist_ok=True)
@@ -398,7 +462,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.5-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.6-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -406,14 +470,18 @@ jobs:
           docx = Path(paths[-1]).read_text(encoding="utf-8")
           gradle = Path("app/build.gradle").read_text(encoding="utf-8")
           assert "split=false;" in hwp
+          assert "renderedPageHeight(panel)" in hwp
+          assert "recordPanelBottom(out,(long)y+top[rows]);" in hwp
+          assert "overflow:visible" in hwp
+          assert "margin:0 auto 12px" not in docx
           assert not re.search(r"(?m)^\s*booklet\(\);\s*$", hwp)
           assert "List<Map<Integer,Node>> at=new ArrayList<>();" in docx
           assert "PageLayout docxLayout(Node properties)" in docx
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 23" in gradle
-          assert "versionName '0.10.5'" in gradle
+          assert "versionCode 24" in gradle
+          assert "versionName '0.10.6'" in gradle
           print("Source validation passed")
           PY
 
@@ -447,7 +515,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.5-APK
+          name: Haks-Viewer-v0.10.6-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -456,7 +524,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.5-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.5-full.yml
+          name: Haks-Viewer-v0.10.6-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.6-full.yml
           retention-days: 30
           if-no-files-found: warn
