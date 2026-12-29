@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.7
+      - name: Restore v0.10.3 source and create v0.10.8
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 25")
-          updated = updated.replace("0.10.3", "0.10.7")
+          updated = updated.replace("versionCode 21", "versionCode 26")
+          updated = updated.replace("0.10.3", "0.10.8")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -387,8 +387,241 @@ jobs:
               code = "\n".join(prefix + line for line in source.rstrip("\n").split("\n"))
               return workflow_text[:m.end()] + "\n" + code + "\n" + workflow_text[end.start():]
 
+          UI_HELPERS = r'''
+                      GradientDrawable shape(int c,int r){
+                        GradientDrawable d=new GradientDrawable();
+                        d.setColor(c);d.setCornerRadius(dp(r));return d;
+                      }
+                      GradientDrawable outlined(int c,int r,int stroke){
+                        GradientDrawable d=shape(c,r);
+                        d.setStroke(dp(1),stroke);
+                        return d;
+                      }
+                      Drawable touchSurface(int c,int r){
+                        int pressed=dark?0x24ffffff:0x182458d8;
+                        return new RippleDrawable(android.content.res.ColorStateList.valueOf(pressed),shape(c,r),shape(-1,r));
+                      }
+                      LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+                      LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+                      TextView t(String s,int size,int c,boolean bold){
+                        TextView v=new TextView(this);
+                        v.setText(s);v.setTextSize(size);v.setTextColor(c);
+                        v.setTypeface(uiFont,bold?Typeface.BOLD:Typeface.NORMAL);
+                        v.setIncludeFontPadding(false);return v;
+                      }
+                      TextView button(String s,int c,int f,Runnable r){
+                        TextView v=t(s,13,f,true);
+                        v.setGravity(Gravity.CENTER);v.setPadding(dp(9),dp(8),dp(9),dp(8));
+                        v.setMinHeight(dp(44));v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);
+                        v.setBackground(touchSurface(c,12));v.setFocusable(true);v.setOnClickListener(w->r.run());
+                        return v;
+                      }
+                      TextView iconButton(String label,String description,int c,int f,Runnable r){
+                        TextView v=button(label,c,f,r);v.setTextSize(20);
+                        v.setContentDescription(description);v.setPadding(0,0,0,0);return v;
+                      }
+                      void weight(LinearLayout l,View v){
+                        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
+                        if(l.getChildCount()>0)p.leftMargin=dp(4);
+                        l.addView(v,p);
+                      }
+                      void gap(LinearLayout l,int h){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(h)));}
+                      void separator(LinearLayout l){
+                        View line=new View(this);
+                        line.setBackgroundColor(dark?0xff334155:0xffe4e9f0);
+                        l.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+                      }
+                      void detailBar(LinearLayout l){
+                        l.setBackgroundColor(card);l.setPadding(dp(8),dp(2),dp(8),dp(2));
+                      }
+                      void base(){
+                        dark=mode==2||(mode==0&&(getResources().getConfiguration().uiMode&48)==32);
+                        blue=dark?0xff8baaff:0xff2859d4;
+                        bg=dark?0xff111827:0xfff3f5f8;
+                        card=dark?0xff1d2939:0xffffffff;
+                        fg=dark?0xfff1f5f9:0xff17243c;
+                        muted=dark?0xffa8b6ca:0xff64748b;
+                        soft=dark?0xff253d5f:0xffe5edff;
+                        getWindow().setStatusBarColor(reading?card:bg);
+                        getWindow().setNavigationBarColor(reading?card:bg);
+                        getWindow().getDecorView().setSystemUiVisibility(dark?0:8192|16);
+                        root=col();
+                        if(reading)root.setPadding(0,0,0,0);
+                        else root.setPadding(dp(14),dp(10),dp(14),dp(8));
+                        root.setBackgroundColor(bg);root.setFocusableInTouchMode(true);
+                        setContentView(root);root.requestFocus();
+                      }
+          '''
+
+          UI_HOME = r'''
+                      void home(){
+                        storePosition();token++;closeViewers();reading=false;current=null;
+                        getWindow().clearFlags(128);base();
+
+                        LinearLayout h=row();
+                        TextView logo=iconButton("H","홈",blue,dark?0xff14223b:-1,()->home());
+                        logo.setTextSize(21);
+                        h.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                        TextView brand=t("Haks Viewer",21,fg,true);brand.setPadding(dp(8),0,0,0);weight(h,brand);
+                        TextView settingsIcon=iconButton("⚙","설정",card,fg,()->settings());
+                        h.addView(settingsIcon,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                        root.addView(h,new LinearLayout.LayoutParams(-1,dp(50)));gap(root,8);
+
+                        EditText search=new EditText(this);
+                        search.setSingleLine();search.setTextSize(14);search.setTypeface(uiFont);
+                        search.setTextColor(fg);search.setHintTextColor(muted);search.setHint("문서 이름 검색");
+                        search.setText(query);search.setPadding(dp(14),0,dp(14),0);
+                        search.setBackground(outlined(card,12,dark?0xff334155:0xffe0e6ee));
+                        search.setContentDescription("문서 이름 검색");
+                        root.addView(search,new LinearLayout.LayoutParams(-1,dp(46)));gap(root,8);
+
+                        int n=0;for(int i=0;i<docs.length();i++){JSONObject d=docs.optJSONObject(i);if(d!=null&&d.optBoolean("fav"))n++;}
+                        LinearLayout stats=row();
+                        weight(stats,button("전체 "+docs.length()+"개",!fav?soft:card,!fav?blue:fg,()->{fav=false;home();}));
+                        weight(stats,button("★ 즐겨찾기 "+n+"개",fav?soft:card,fav?blue:fg,()->{fav=true;home();}));
+                        root.addView(stats);gap(root,6);
+
+                        LinearLayout filters=row();
+                        for(String f:new String[]{"전체","HWP","HWPX","PDF","DOCX"}){
+                          boolean selected=f.equals(filter);
+                          TextView chip=button(f,selected?blue:card,selected?(dark?0xff14223b:-1):muted,()->{filter=f;home();});
+                          chip.setTextSize(12);chip.setPadding(dp(3),dp(5),dp(3),dp(5));chip.setMinHeight(dp(40));
+                          weight(filters,chip);
+                        }
+                        root.addView(filters);gap(root,9);
+
+                        LinearLayout title=row();weight(title,t(fav?"즐겨찾기":"최근 문서",17,fg,true));
+                        TextView sort=button(sortName?"이름순":"최근순",card,muted,()->{sortName=!sortName;home();});
+                        sort.setContentDescription("문서 정렬: "+(sortName?"이름순":"최근순"));title.addView(sort);
+                        root.addView(title);gap(root,4);
+
+                        ScrollView sc=new ScrollView(this);sc.setClipToPadding(false);sc.setFillViewport(false);
+                        list=col();sc.addView(list);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+                        refresh();
+                        search.addTextChangedListener(new TextWatcher(){
+                          public void beforeTextChanged(CharSequence s,int a,int c,int f){}
+                          public void onTextChanged(CharSequence s,int a,int b,int c){query=s.toString();refresh();}
+                          public void afterTextChanged(Editable e){}
+                        });
+
+                        gap(root,6);
+                        TextView add=button("+  문서 추가",blue,dark?0xff14223b:-1,()->pick(false));
+                        add.setTextSize(15);add.setMinHeight(dp(48));
+                        add.setContentDescription("HWP HWPX PDF DOCX 문서 추가");
+                        root.addView(add,new LinearLayout.LayoutParams(-1,dp(48)));gap(root,5);
+
+                        LinearLayout nav=row();
+                        weight(nav,button("⌂ 홈",!fav?soft:bg,!fav?blue:muted,()->{fav=false;home();}));
+                        weight(nav,button("★ 즐겨찾기",fav?soft:bg,fav?blue:muted,()->{fav=true;home();}));
+                        weight(nav,button("⚙ 설정",bg,muted,()->settings()));
+                        root.addView(nav);
+                      }
+          '''
+
+          UI_REFRESH = r'''
+                      void refresh(){
+                        list.removeAllViews();ArrayList<JSONObject> a=new ArrayList<>();
+                        for(int i=0;i<docs.length();i++){JSONObject o=docs.optJSONObject(i);if(o!=null&&(!fav||o.optBoolean("fav"))&&(filter.equals("전체")||filter.equals(ext(o.optString("name"))))&&o.optString("name").toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT)))a.add(o);}
+                        if(sortName)a.sort((x,y)->x.optString("name").compareToIgnoreCase(y.optString("name")));
+                        else a.sort((x,y)->Long.compare(y.optLong("time"),x.optLong("time")));
+                        if(a.isEmpty()){
+                          LinearLayout empty=col();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(16),dp(32),dp(16),dp(32));
+                          TextView label=t(query.isEmpty()?(fav?"즐겨찾기 문서가 없습니다":"표시할 문서가 없습니다"):"검색 결과가 없습니다",15,muted,true);
+                          label.setGravity(Gravity.CENTER);empty.addView(label);
+                          if(query.isEmpty()&&!fav){
+                            gap(empty,9);TextView add=button("문서 추가",soft,blue,()->pick(false));empty.addView(add);
+                          }
+                          list.addView(empty,new LinearLayout.LayoutParams(-1,-2));
+                        }
+                        for(JSONObject o:a){
+                          LinearLayout r=row();r.setPadding(dp(9),dp(9),dp(8),dp(9));
+                          r.setMinimumHeight(dp(68));r.setBackground(touchSurface(card,14));
+                          String name=o.optString("name"),type=ext(name);
+                          int tone=type.equals("PDF")?(dark?0xfff3a2a6:0xffb93d49):type.equals("HWPX")?(dark?0xffc6b5ff:0xff6d4cba):blue;
+                          int tint=type.equals("PDF")?(dark?0xff493137:0xfffce6e8):type.equals("HWPX")?(dark?0xff35294b:0xfff0eaff):soft;
+                          TextView badge=button(type,tint,tone,()->open(o));badge.setTextSize(11);
+                          badge.setPadding(0,0,0,0);badge.setContentDescription(type+" 문서 열기");
+                          r.addView(badge,new LinearLayout.LayoutParams(dp(47),dp(47)));
+                          LinearLayout info=col();info.setPadding(dp(6),0,dp(2),0);
+                          TextView filename=t(name,14,fg,true);filename.setMaxLines(2);filename.setEllipsize(TextUtils.TruncateAt.END);
+                          info.addView(filename);
+                          long size=o.optLong("size",-1);
+                          gap(info,4);info.addView(t(size<0?type+" 문서":android.text.format.Formatter.formatFileSize(this,size),12,muted,false));
+                          weight(r,info);
+                          TextView star=iconButton(o.optBoolean("fav")?"★":"☆",o.optBoolean("fav")?"즐겨찾기 해제":"즐겨찾기 추가",card,o.optBoolean("fav")?0xffdf9f27:muted,()->{put(o,"fav",!o.optBoolean("fav"));save();home();});
+                          r.addView(star,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                          r.setOnClickListener(v->open(o));
+                          r.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"원본 파일 공유","목록에서 제거"},(d,w)->{if(w==0)share(o);else{for(int i=0;i<docs.length();i++)if(docs.optJSONObject(i)==o){docs.remove(i);break;}save();home();}}).show();return true;});
+                          list.addView(r,new LinearLayout.LayoutParams(-1,-2));gap(list,6);
+                        }
+                      }
+          '''
+
+          UI_OPEN = r'''
+                      void open(JSONObject o){
+                        storePosition();closeViewers();token++;current=o;reading=true;put(o,"time",System.currentTimeMillis());save();base();
+                        if(keep)getWindow().addFlags(128);
+                        LinearLayout h=row();detailBar(h);
+                        TextView back=iconButton("‹","문서 목록으로 돌아가기",card,blue,()->home());
+                        back.setTextSize(27);h.addView(back,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                        TextView name=t(o.optString("name"),14,fg,true);
+                        name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);
+                        name.setContentDescription(o.optString("name"));
+                        weight(h,name);
+                        TextView send=button("공유",soft,blue,()->share(o));
+                        h.addView(send,new LinearLayout.LayoutParams(dp(60),dp(40)));
+                        root.addView(h,new LinearLayout.LayoutParams(-1,dp(56)));
+                        separator(root);
+                        Uri u=Uri.parse(o.optString("uri"));
+                        if(ext(o.optString("name")).equals("PDF"))openPdf(u);else rich(u,o);
+                      }
+          '''
+
+
+          def ui_replace(src, old, new, count=1):
+              if src.count(old)!=count:
+                  raise SystemExit("Unexpected UI source: "+old[:80])
+              return src.replace(old,new)
+
+          def upgrade_ui(src):
+              src=replace_java_region(
+                  src,"GradientDrawable shape(int c,int r){",
+                  "void home(){",UI_HELPERS
+              )
+              src=replace_java_region(
+                  src,"void home(){","String ext(String n){",UI_HOME
+              )
+              src=replace_java_region(
+                  src,"void refresh(){","void pick(boolean folder){",UI_REFRESH
+              )
+              src=replace_java_region(
+                  src,"void open(JSONObject o){",
+                  "void rich(Uri u,JSONObject o){",UI_OPEN
+              )
+              # Make both document and PDF toolbars compact without changing callbacks.
+              src=ui_replace(src,"LinearLayout tools=row();","LinearLayout tools=row();detailBar(tools);",2)
+              src=ui_replace(src,"root.addView(tools);","root.addView(tools,new LinearLayout.LayoutParams(-1,dp(50)));separator(root);",2)
+              src, n = re.subn(
+                  r"LinearLayout nav=row\(\);\s*(?=nav\.addView\(button\(\"▲ 이전\")",
+                  "LinearLayout nav=row();detailBar(nav);\n              ",src
+              )
+              if n!=1:raise SystemExit("Unexpected PDF bottom bar")
+              src,n=re.subn(
+                  r'(nav\.addView\(button\("▼ 다음",card,blue,\(\)->view\.jump\(page\+1\)\)\);)\s*root\.addView\(nav\);',
+                  r'\1 separator(root);root.addView(nav,new LinearLayout.LayoutParams(-1,dp(50)));',
+                  src
+              )
+              if n!=1:raise SystemExit("Unexpected PDF page navigation")
+              # Keep the existing page number and jump behavior; give loading text room.
+              src=ui_replace(
+                  src,
+                  'TextView loading=t("PDF 읽는 중…",16,fg,false);root.addView(loading);',
+                  'TextView loading=t("PDF 읽는 중…",15,muted,false);loading.setPadding(dp(16),dp(16),dp(16),dp(16));root.addView(loading);'
+              )
+              return src
+
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
-          updated = set_heredoc(updated, main_path, upgrade_main(extract(main_path)))
+          updated = set_heredoc(updated, main_path, upgrade_ui(upgrade_main(extract(main_path))))
 
           def replace_exact(source, old, new, label):
               if source.count(old) != 1:
@@ -454,6 +687,14 @@ jobs:
           hwp_path = "app/src/main/java/com/haks/viewer/HwpRenderer.java"
           updated = set_heredoc(updated, hwp_path, upgrade_hwp(extract(hwp_path)))
 
+          icon_path = "app/src/main/res/drawable/haks_icon.xml"
+          updated = set_heredoc(updated, icon_path, """<vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+            <path android:fillColor="#2859D4" android:pathData="M11,2H37Q46,2 46,11V37Q46,46 37,46H11Q2,46 2,37V11Q2,2 11,2Z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M12,12H17V21H31V12H36V36H31V26H17V36H12Z"/>
+          </vector>
+          """)
+
           for path in paths:
               destination = Path(path)
               destination.parent.mkdir(parents=True, exist_ok=True)
@@ -464,7 +705,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.7-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.8-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -477,6 +718,9 @@ jobs:
           assert "overflow:visible" in hwp
           assert "margin:0 auto 12px" not in docx
           assert "compact-flow" in docx
+          assert "void detailBar(LinearLayout l)" in docx
+          assert "root.setPadding(0,0,0,0)" in docx
+          assert "new RippleDrawable" in docx
           assert "min-height:0!important;padding-top:0!important;padding-bottom:0!important" in docx
           assert not re.search(r"(?m)^\s*booklet\(\);\s*$", hwp)
           assert "List<Map<Integer,Node>> at=new ArrayList<>();" in docx
@@ -484,8 +728,8 @@ jobs:
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 25" in gradle
-          assert "versionName '0.10.7'" in gradle
+          assert "versionCode 26" in gradle
+          assert "versionName '0.10.8'" in gradle
           print("Source validation passed")
           PY
 
@@ -519,7 +763,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.7-APK
+          name: Haks-Viewer-v0.10.8-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -528,7 +772,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.7-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.7-full.yml
+          name: Haks-Viewer-v0.10.8-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.8-full.yml
           retention-days: 30
           if-no-files-found: warn
