@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.6
+      - name: Restore v0.10.3 source and create v0.10.7
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 24")
-          updated = updated.replace("0.10.3", "0.10.6")
+          updated = updated.replace("versionCode 21", "versionCode 25")
+          updated = updated.replace("0.10.3", "0.10.7")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -262,7 +262,7 @@ jobs:
                           if(cols>1)gap=Math.min(gap,Math.max(0,(w-l-r-cols*8)/(cols-1)));
                         }
                         String open(){
-                          return "<section class='sheet' style='width:"+w+"pt;min-height:"+h
+                          return "<section class='sheet "+(cols==1?"compact-flow":"spread-flow")+"' style='width:"+w+"pt;min-height:"+h
                             +"pt;padding:"+t+"pt "+r+"pt "+b+"pt "+l+"pt'>"
                             +"<div class='sheet-body' style='min-height:"+Math.max(20,h-t-b)
                             +"pt;column-count:"+cols+";column-gap:"+gap+"pt'>";
@@ -279,6 +279,8 @@ jobs:
                           +"table{border-collapse:collapse;table-layout:fixed;max-width:100%;break-inside:auto}td{vertical-align:top;overflow:hidden}"
                           +"img{max-width:100%;height:auto;vertical-align:bottom}"
                           +(font.contains("HaksSerif")?"table{width:100%}td{border:1px solid #777;padding:4px}":"")
+                          +"@media screen{.sheet.compact-flow{min-height:0!important;padding-top:0!important;padding-bottom:0!important;border-bottom:0!important;margin-top:0!important;margin-bottom:0!important}"
+                          +".sheet.compact-flow .sheet-body{min-height:0!important;column-count:auto!important;column-gap:0!important;column-fill:auto!important}}"
                           +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;border:0;break-after:page}.sheet:last-child{break-after:auto}}"
                           +"</style></head><body>"+body+"</body></html>";
                       }
@@ -462,7 +464,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.6-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.7-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -474,14 +476,16 @@ jobs:
           assert "recordPanelBottom(out,(long)y+top[rows]);" in hwp
           assert "overflow:visible" in hwp
           assert "margin:0 auto 12px" not in docx
+          assert "compact-flow" in docx
+          assert "min-height:0!important;padding-top:0!important;padding-bottom:0!important" in docx
           assert not re.search(r"(?m)^\s*booklet\(\);\s*$", hwp)
           assert "List<Map<Integer,Node>> at=new ArrayList<>();" in docx
           assert "PageLayout docxLayout(Node properties)" in docx
           assert "PageLayout hwpxLayout(Node section)" in docx
           assert "column-count:" in docx
           assert "return hwpxPages(u);" in docx
-          assert "versionCode 24" in gradle
-          assert "versionName '0.10.6'" in gradle
+          assert "versionCode 25" in gradle
+          assert "versionName '0.10.7'" in gradle
           print("Source validation passed")
           PY
 
@@ -515,7 +519,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.6-APK
+          name: Haks-Viewer-v0.10.7-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -524,7 +528,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.6-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.6-full.yml
+          name: Haks-Viewer-v0.10.7-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.7-full.yml
           retention-days: 30
           if-no-files-found: warn
