@@ -53,7 +53,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.4
+      - name: Restore v0.10.3 source and create v0.10.5
         run: |
           python3 - <<'PY'
           import os
@@ -123,8 +123,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 22")
-          updated = updated.replace("0.10.3", "0.10.4")
+          updated = updated.replace("versionCode 21", "versionCode 23")
+          updated = updated.replace("0.10.3", "0.10.5")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -165,6 +165,229 @@ jobs:
                   for line in lines
               ) + "\n"
 
+          import textwrap
+
+          DOCX_LAYOUT = r'''
+                        PageLayout docxLayout(Node properties){
+                          PageLayout q=new PageLayout();
+                          Node sz=child(properties,"pgSz"),mar=child(properties,"pgMar");
+                          q.w=paperSize(num(attr(sz,"w"),11906)/20f,595.3f);
+                          q.h=paperSize(num(attr(sz,"h"),16838)/20f,841.9f);
+                          if("landscape".equalsIgnoreCase(attr(sz,"orient"))&&q.w<q.h)q.swap();
+                          q.l=marginSize(num(attr(mar,"left"),1440)/20f,72);
+                          q.r=marginSize(num(attr(mar,"right"),1440)/20f,72);
+                          q.t=marginSize(num(attr(mar,"top"),1440)/20f,72);
+                          q.b=marginSize(num(attr(mar,"bottom"),1440)/20f,72);
+                          q.l+=marginSize(num(attr(mar,"gutter"),0)/20f,0);
+                          Node cols=child(properties,"cols");
+                          List<Node> widths=kids(cols,"col");
+                          q.cols=columnCount(num(attr(cols,"num"),widths.isEmpty()?1:widths.size()));
+                          q.gap=marginSize(num(attr(cols,"space"),720)/20f,36);
+                          q.limitMargins();
+                          return q;
+                        }
+                        String html()throws IOException{
+                          List<Node> blocks=new ArrayList<>();
+                          collect(body,blocks);
+                          StringBuilder out=new StringBuilder();
+                          float maxW=0;
+                          int start=0;
+                          for(int i=0;i<=blocks.size();i++){
+                            Node cut=i<blocks.size()&&"p".equals(blocks.get(i).getLocalName())
+                              ?child(child(blocks.get(i),"pPr"),"sectPr"):null;
+                            if(cut==null&&i<blocks.size())continue;
+                            int end=i<blocks.size()?i+1:i;
+                            if(end>start){
+                              PageLayout layout=docxLayout(cut!=null?cut:sect);
+                              pw=layout.w;ph=layout.h;mt=layout.t;mb=layout.b;ml=layout.l;mr=layout.r;
+                              maxW=Math.max(maxW,pw);
+                              renderSection(blocks,start,end,layout,out);
+                            }
+                            start=end;
+                          }
+                          if(maxW<=0){
+                            PageLayout layout=docxLayout(sect);
+                            maxW=layout.w;
+                            out.append(layout.open()).append("</div></section>");
+                          }
+                          return documentHtml(maxW,out.toString(),"'HaksSans',sans-serif");
+                        }
+                        void renderSection(List<Node> blocks,int start,int end,PageLayout q,StringBuilder out)throws IOException{
+                          StringBuilder page=new StringBuilder();
+                          for(int i=start;i<end;i++){
+                            Node n=blocks.get(i);
+                            boolean para="p".equals(n.getLocalName());
+                            Node pp=para?child(n,"pPr"):null;
+                            int br=para?breakPosition(n,new boolean[1]):0;
+                            boolean before=para&&(on(child(pp,"pageBreakBefore"))||br==1);
+                            if(before&&page.length()>0){out.append(q.open()).append(page).append("</div></section>");page.setLength(0);}
+                            int cb=para?columnBreakPosition(n,new boolean[1]):0;
+                            if(cb==1&&q.cols>1)page.append("<div class='colbreak'></div>");
+                            page.append(para?paragraph(n,null,null):table(n));
+                            if(cb==2&&q.cols>1)page.append("<div class='colbreak'></div>");
+                            if(br==2&&i+1<end){out.append(q.open()).append(page).append("</div></section>");page.setLength(0);}
+                            if(out.length()+page.length()>40000000)throw new IOException("문서 용량 제한 초과");
+                          }
+                          if(page.length()>0)out.append(q.open()).append(page).append("</div></section>");
+                        }
+                        int columnBreakPosition(Node n,boolean[] seen){
+                          String k=n.getLocalName();
+                          if("br".equals(k)&&"column".equals(attr(n,"type")))return seen[0]?2:1;
+                          if("t".equals(k)||"drawing".equals(k))seen[0]=true;
+                          for(Node c=n.getFirstChild();c!=null;c=c.getNextSibling()){
+                            int r=columnBreakPosition(c,seen);
+                            if(r!=0)return r;
+                          }
+                          return 0;
+                        }
+          '''
+
+          SHARED_LAYOUT = r'''
+                      float paperSize(float n,float fallback){
+                        return Float.isFinite(n)&&n>=50&&n<=10000?n:fallback;
+                      }
+                      float marginSize(float n,float fallback){
+                        return Float.isFinite(n)&&n>=0&&n<=5000?n:fallback;
+                      }
+                      int columnCount(float n){
+                        return Float.isFinite(n)?Math.max(1,Math.min(8,(int)n)):1;
+                      }
+                      class PageLayout {
+                        float w=595.3f,h=841.9f,l=72,r=72,t=72,b=72,gap=18;
+                        int cols=1;
+                        void swap(){float temp=w;w=h;h=temp;}
+                        void limitMargins(){
+                          if(l+r>w-20){float f=Math.max(0,w-20)/(l+r);l*=f;r*=f;}
+                          if(t+b>h-20){float f=Math.max(0,h-20)/(t+b);t*=f;b*=f;}
+                          if(cols>1)gap=Math.min(gap,Math.max(0,(w-l-r-cols*8)/(cols-1)));
+                        }
+                        String open(){
+                          return "<section class='sheet' style='width:"+w+"pt;min-height:"+h
+                            +"pt;padding:"+t+"pt "+r+"pt "+b+"pt "+l+"pt'>"
+                            +"<div class='sheet-body' style='min-height:"+Math.max(20,h-t-b)
+                            +"pt;column-count:"+cols+";column-gap:"+gap+"pt'>";
+                        }
+                      }
+                      String documentHtml(float width,String body,String font){
+                        return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="
+                          +Math.round(width*4/3)+"'><style>"+fontCss()
+                          +"html{background:#eceef1}body{margin:0;color:#000;font-family:"+font
+                          +";font-size:10pt;line-height:1.3;-webkit-text-size-adjust:none}"
+                          +".sheet{box-sizing:border-box;background:#fff;margin:0 auto 12px;overflow-wrap:anywhere}"
+                          +".sheet-body{column-fill:balance}.colbreak{break-after:column;-webkit-column-break-after:always}"
+                          +".p{margin:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative;min-height:1em}"
+                          +"table{border-collapse:collapse;table-layout:fixed;max-width:100%;break-inside:auto}td{vertical-align:top;overflow:hidden}"
+                          +"img{max-width:100%;height:auto;vertical-align:bottom}"
+                          +(font.contains("HaksSerif")?"table{width:100%}td{border:1px solid #777;padding:4px}":"")
+                          +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;break-after:page}.sheet:last-child{break-after:auto}}"
+                          +"</style></head><body>"+body+"</body></html>";
+                      }
+                      PageLayout hwpxLayout(Node section){
+                        PageLayout q=new PageLayout();
+                        Node sec=find(section,"secPr"),sz=child(sec,"pagePr"),mar=child(sz,"margin");
+                        q.w=paperSize(num(attr(sz,"width"),59528)/100f,595.28f);
+                        q.h=paperSize(num(attr(sz,"height"),84188)/100f,841.88f);
+                        // Hancom's usual serialized NARROWLY value denotes landscape.
+                        if(("NARROWLY".equalsIgnoreCase(attr(sz,"landscape"))
+                           ||"LANDSCAPE".equalsIgnoreCase(attr(sz,"landscape")))&&q.w<q.h)q.swap();
+                        q.l=marginSize(num(attr(mar,"left"),5669)/100f,56.69f);
+                        q.r=marginSize(num(attr(mar,"right"),5669)/100f,56.69f);
+                        q.t=marginSize(num(attr(mar,"top"),5669)/100f,56.69f)
+                           +marginSize(num(attr(mar,"header"),0)/100f,0);
+                        q.b=marginSize(num(attr(mar,"bottom"),5669)/100f,56.69f)
+                           +marginSize(num(attr(mar,"footer"),0)/100f,0);
+                        float gutter=marginSize(num(attr(mar,"gutter"),0)/100f,0);
+                        if("TOP_BOTTOM".equals(attr(sz,"gutterType")))q.t+=gutter;else q.l+=gutter;
+                        Node col=find(section,"colPr");
+                        q.cols=columnCount(num(attr(col,"colCount"),1));
+                        q.gap=marginSize(num(attr(col,"sameGap"),num(attr(sec,"spaceColumns"),1800))/100f,18);
+                        q.limitMargins();
+                        return q;
+                      }
+                      String koreanPages(Uri u,String type)throws Exception{
+                        return hwpxPages(u);
+                      }
+          '''
+
+          HWPX_TAIL = r'''
+                        TreeMap<Integer,byte[]> sections=new TreeMap<>();
+                        for(String k:data.keySet())if(k.matches("Contents/section[0-9]+\\.xml"))
+                          sections.put(Integer.parseInt(k.substring(16,k.length()-4)),data.get(k));
+                        if(sections.isEmpty())throw new IOException("HWPX 본문 없음");
+                        StringBuilder out=new StringBuilder();
+                        float maxW=0;
+                        for(byte[] b:sections.values()){
+                          Node sec=xml(b).getDocumentElement();
+                          PageLayout q=hwpxLayout(sec);
+                          maxW=Math.max(maxW,q.w);
+                          StringBuilder page=new StringBuilder();
+                          boolean first=true;
+                          for(Node c=sec.getFirstChild();c!=null;c=c.getNextSibling()){
+                            if(c.getNodeType()!=Node.ELEMENT_NODE)continue;
+                            boolean newPage="1".equals(attr(c,"pageBreak"))||"true".equalsIgnoreCase(attr(c,"pageBreak"));
+                            boolean newCol="1".equals(attr(c,"columnBreak"))||"true".equalsIgnoreCase(attr(c,"columnBreak"));
+                            if(!first&&newPage){
+                              out.append(q.open()).append(page).append("</div></section>");
+                              page.setLength(0);
+                            }else if(!first&&newCol&&q.cols>1)page.append("<div class='colbreak'></div>");
+                            page.append(hwpxNode(c,data,styles));
+                            first=false;
+                            if(out.length()+page.length()>40000000)throw new IOException("문서 용량 제한 초과");
+                          }
+                          if(page.length()>0||first)out.append(q.open()).append(page).append("</div></section>");
+                        }
+                        return documentHtml(maxW,out.toString(),"'HaksSerif',serif");
+                      }
+          '''
+
+
+          def replace_java_region(source, first, next_region, replacement):
+              i = source.index(first)
+              j = source.index(next_region, i + len(first))
+              start = source.rfind("\n", 0, i) + 1
+              end = source.rfind("\n", 0, j) + 1
+              prefix = source[start:i]
+              if prefix.strip() or start >= end:
+                  raise SystemExit("Unexpected Java region: " + first)
+              replacement = textwrap.dedent(replacement).strip("\n")
+              return source[:start] + textwrap.indent(replacement, prefix) + "\n" + source[end:]
+
+          def upgrade_main(source):
+              source = replace_java_region(
+                  source, "String html()throws IOException{",
+                  "void collect(Node n,List<Node> out){", DOCX_LAYOUT
+              )
+              source = replace_java_region(
+                  source, "String koreanPages(Uri u,String type)throws Exception{",
+                  "String hwpHtml(Uri u)throws Exception{", SHARED_LAYOUT
+              )
+              source = replace_java_region(
+                  source, "TreeMap<Integer,byte[]> sections=new TreeMap<>();",
+                  "String hwpxNode(Node n,Map<String,byte[]> data,Map<String,String> styles){",
+                  HWPX_TAIL
+              )
+              return source
+
+          def set_heredoc(workflow_text, path, source):
+              header = re.compile(
+                  r"(?m)^([ \t]*)cat > " + re.escape(path) + r" <<'EOF'[ \t]*$"
+              )
+              matches = list(header.finditer(workflow_text))
+              if len(matches) != 1:
+                  raise SystemExit("Cannot write upgraded source: " + path)
+              m = matches[0]
+              prefix = m.group(1)
+              end = re.compile(r"(?m)^" + re.escape(prefix) + r"EOF[ \t]*$").search(
+                  workflow_text, m.end()
+              )
+              if end is None:
+                  raise SystemExit("Missing heredoc closing marker: " + path)
+              code = "\n".join(prefix + line for line in source.rstrip("\n").split("\n"))
+              return workflow_text[:m.end()] + "\n" + code + "\n" + workflow_text[end.start():]
+
+          main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
+          updated = set_heredoc(updated, main_path, upgrade_main(extract(main_path)))
+
           for path in paths:
               destination = Path(path)
               destination.parent.mkdir(parents=True, exist_ok=True)
@@ -175,7 +398,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.4-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.5-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -185,8 +408,12 @@ jobs:
           assert "split=false;" in hwp
           assert not re.search(r"(?m)^\s*booklet\(\);\s*$", hwp)
           assert "List<Map<Integer,Node>> at=new ArrayList<>();" in docx
-          assert "versionCode 22" in gradle
-          assert "versionName '0.10.4'" in gradle
+          assert "PageLayout docxLayout(Node properties)" in docx
+          assert "PageLayout hwpxLayout(Node section)" in docx
+          assert "column-count:" in docx
+          assert "return hwpxPages(u);" in docx
+          assert "versionCode 23" in gradle
+          assert "versionName '0.10.5'" in gradle
           print("Source validation passed")
           PY
 
@@ -220,7 +447,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.4-APK
+          name: Haks-Viewer-v0.10.5-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -229,7 +456,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.4-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.4-full.yml
+          name: Haks-Viewer-v0.10.5-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.5-full.yml
           retention-days: 30
           if-no-files-found: warn
