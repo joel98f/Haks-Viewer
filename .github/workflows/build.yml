@@ -92,7 +92,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.15
+      - name: Restore v0.10.3 source and create v0.10.16
         run: |
           python3 - <<'PY'
           import os
@@ -162,8 +162,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 33")
-          updated = updated.replace("0.10.3", "0.10.15")
+          updated = updated.replace("versionCode 21", "versionCode 34")
+          updated = updated.replace("0.10.3", "0.10.16")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -310,16 +310,16 @@ jobs:
                       String documentHtml(float width,String body,String font){
                         return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width="
                           +Math.round(width*4/3)+"'><style>"+fontCss()
-                          +"html{background:#eceef1}body{margin:0;color:#000;font-family:"+font
+                          +"html,body{background:#fff}body{margin:0;color:#000;font-family:"+font
                           +";font-size:10pt;line-height:1.3;-webkit-text-size-adjust:none}"
-                          +".sheet{box-sizing:border-box;background:#fff;margin:0 auto;overflow:visible;overflow-wrap:anywhere;border-bottom:1px solid #e1e4e8}"
+                          +".sheet{box-sizing:border-box;background:#fff;margin:0 auto;overflow:visible;overflow-wrap:anywhere;border:0}"
                           +".sheet-body{column-fill:balance}.colbreak{break-after:column;-webkit-column-break-after:always}"
                           +".p{margin:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;position:relative;min-height:1em}"
                           +"table{border-collapse:collapse;table-layout:fixed;max-width:100%;break-inside:auto}td{vertical-align:top;overflow:hidden}"
                           +"img{max-width:100%;height:auto;vertical-align:bottom}"
                           +(font.contains("HaksSerif")?"table{width:100%}td{border:1px solid #777;padding:4px}":"")
                           +"@media screen{.sheet.compact-flow{min-height:0!important;padding-top:0!important;padding-bottom:0!important;border-bottom:0!important;margin-top:0!important;margin-bottom:0!important}"
-                          +".sheet.compact-flow .sheet-body{min-height:0!important;column-count:auto!important;column-gap:0!important;column-fill:auto!important}}"
+                          +".sheet.compact-flow .sheet-body{min-height:0!important;column-count:auto!important;column-gap:0!important;column-fill:auto!important;display:flow-root}.compact-flow+.compact-flow>.sheet-body>.p:first-child{margin-top:0!important}}"
                           +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;border:0;break-after:page}.sheet:last-child{break-after:auto}}"
                           +"</style></head><body>"+body+"</body></html>";
                       }
@@ -1259,7 +1259,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.15-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.16-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -1271,7 +1271,7 @@ jobs:
           assert "recordPanelBottom(out,(long)y+top[rows]);" in hwp
           assert "overflow:visible" in hwp
           assert "margin:0 auto 12px" not in docx
-          assert "compact-flow" in docx
+          assert "compact-flow" in docx and "html,body{background:#fff}" in docx and "#eceef1" not in docx
           assert "void detailBar(LinearLayout l)" in docx
           assert "root.setPadding(0,0,0,0)" in docx
           assert "new RippleDrawable" in docx
@@ -1293,13 +1293,13 @@ jobs:
           assert "this::splitDialog" in docx and "Intent.ACTION_CREATE_DOCUMENT" in docx
           assert "view.zoomButton(.25f)" not in docx and "view.zoomButton(-.25f)" not in docx
           assert "view.zoomButton(1-view.zoom)" in docx
-          assert "versionCode 33" in gradle
+          assert "versionCode 34" in gradle
           assert "compileSdk 35" in gradle
           assert "pdfbox-android:2.0.27.0" in gradle
           assert "setPassword(password)" in docx
           assert "askPdfPassword(" in docx
           assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
-          assert "versionName '0.10.15'" in gradle
+          assert "versionName '0.10.16'" in gradle
           print("Source validation passed")
           PY
 
@@ -1336,7 +1336,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.15-APK
+          name: Haks-Viewer-v0.10.16-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -1345,8 +1345,8 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.15-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.15-full.yml
+          name: Haks-Viewer-v0.10.16-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.16-full.yml
           retention-days: 30
           if-no-files-found: warn
 
