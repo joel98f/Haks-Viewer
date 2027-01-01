@@ -92,7 +92,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.16
+      - name: Restore v0.10.3 source and create v0.10.17
         run: |
           python3 - <<'PY'
           import os
@@ -162,8 +162,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 34")
-          updated = updated.replace("0.10.3", "0.10.16")
+          updated = updated.replace("versionCode 21", "versionCode 35")
+          updated = updated.replace("0.10.3", "0.10.17")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -617,7 +617,7 @@ jobs:
                           TextView star=iconButton(o.optBoolean("fav")?"★":"☆",o.optBoolean("fav")?"즐겨찾기 해제":"즐겨찾기 추가",card,o.optBoolean("fav")?0xffdf9f27:muted,()->{put(o,"fav",!o.optBoolean("fav"));save();home();});
                           r.addView(star,new LinearLayout.LayoutParams(dp(44),dp(44)));
                           r.setOnClickListener(v->open(o));
-                          r.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"원본 파일 공유","목록에서 제거"},(d,w)->{if(w==0)share(o);else{for(int i=0;i<docs.length();i++)if(docs.optJSONObject(i)==o){docs.remove(i);break;}save();home();}}).show();return true;});
+                          r.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle(name).setItems(new String[]{"원본 파일 공유","목록에서 제거"},(d,w)->{if(w==0)share(o);else{for(int i=0;i<docs.length();i++)if(docs.optJSONObject(i)==o){removeLocal(o);docs.remove(i);break;}save();home();}}).show();return true;});
                           list.addView(r,new LinearLayout.LayoutParams(-1,-2));gap(list,6);
                         }
                       }
@@ -644,8 +644,133 @@ jobs:
                         h.addView(send,new LinearLayout.LayoutParams(dp(60),dp(40)));
                         root.addView(h,new LinearLayout.LayoutParams(-1,dp(56)));
                         separator(root);
-                        Uri u=Uri.parse(o.optString("uri"));
-                        if(ext(o.optString("name")).equals("PDF"))openPdf(u);else rich(u,o);
+                        openSource(o);
+                      }
+                      Uri freshSource;
+                      int reconnectToken=-1; boolean waitForSource;
+                      File localDoc(JSONObject item){
+                        String key=item.optString("localDoc");
+                        if(!key.matches("[a-f0-9-]{36}"))return null;
+                        return new File(new File(getNoBackupFilesDir(),"imports"),key);
+                      }
+                      void removeLocal(JSONObject item){
+                        File f=localDoc(item);
+                        if(f!=null)f.delete();
+                      }
+                      void showSource(JSONObject item,Uri uri){
+                        if("PDF".equals(ext(item.optString("name"))))openPdf(uri);
+                        else rich(uri,item);
+                      }
+                      void reconnect(int id,String reason){
+                        if(id!=token||isFinishing()||isDestroyed())return;
+                        TextView msg=t(reason+"\n\n카카오톡에서 받은 문서는 다운로드 폴더에 저장한 뒤 같은 파일을 선택해 주세요. 기존 북마크와 읽던 위치는 유지됩니다.",16,fg,false);
+                        msg.setPadding(dp(20),dp(20),dp(20),dp(20));root.addView(msg);
+                        TextView retry=button("파일 다시 연결",soft,blue,()->{
+                          if(id!=token||waitForSource)return;
+                          reconnectToken=id;
+                          try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),603);}
+                          catch(android.content.ActivityNotFoundException ex){reconnectToken=-1;msg.setText("파일 선택 앱을 찾을 수 없습니다.");}
+                        });
+                        root.addView(retry);
+                      }
+                      void reconnectResult(Uri uri){
+                        int id=reconnectToken;reconnectToken=-1;
+                        if(uri==null||id!=token||!reading||current==null||!"content".equals(uri.getScheme()))return;
+                        JSONObject item=current;
+                        for(int i=0;i<docs.length();i++){
+                          JSONObject other=docs.optJSONObject(i);
+                          if(other!=null&&other!=item&&uri.toString().equals(other.optString("uri"))){
+                            android.widget.Toast.makeText(this,"이미 목록에 있는 파일입니다. 다른 위치에 저장한 사본을 선택해 주세요.",android.widget.Toast.LENGTH_LONG).show();return;
+                          }
+                        }
+                        String selected=null;
+                        try(android.database.Cursor cur=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+                          if(cur!=null&&cur.moveToFirst())selected=cur.getString(0);
+                        }catch(Exception ignored){}
+                        if(selected==null||!ext(item.optString("name")).equals(ext(selected))){
+                          android.widget.Toast.makeText(this,"같은 형식의 파일을 선택해 주세요.",android.widget.Toast.LENGTH_LONG).show();return;
+                        }
+                        String name=selected;
+                        new AlertDialog.Builder(this).setTitle("기존 기록에 연결할까요?")
+                          .setMessage(item.optString("name")+"\n→ "+name+"\n\n같은 문서인지 확인해 주세요. 앱 안에 사본을 저장합니다.")
+                          .setNegativeButton("취소",null).setPositiveButton("연결",(dialog,w)->{
+                            if(id==token&&current==item){waitForSource=true;resolveSource(item,uri,name,true);}
+                          }).show();
+                      }
+                      void openSource(JSONObject item){waitForSource=false;
+                        Uri uri=Uri.parse(item.optString("uri"));
+                        boolean fresh=uri.equals(freshSource);freshSource=null;
+                        resolveSource(item,uri,null,fresh);
+                      }
+                      void resolveSource(JSONObject item,Uri uri,String replacement,boolean fresh){
+                        int id=token;
+                        File prior=localDoc(item);
+                        TextView wait=t("문서를 확인하고 있습니다…",15,muted,false);
+                        wait.setPadding(dp(16),dp(16),dp(16),dp(16));root.addView(wait);
+                        new Thread(()->{
+                          File pending=null;
+                          boolean cached=prior!=null&&prior.isFile()&&prior.length()>0;
+                          String failure="원본 파일에 접근할 수 없습니다.";
+                          try{
+                            if(cached&&!fresh){
+                              runOnUiThread(()->{if(id==token&&!isFinishing()&&!isDestroyed()){root.removeView(wait);showSource(item,Uri.fromFile(prior));}});return;
+                            }
+                            if(!"content".equals(uri.getScheme()))throw new IOException();
+                            boolean copy=replacement!=null||"com.kakao.talk.FileProvider".equalsIgnoreCase(uri.getAuthority())||prior!=null;
+                            if(!copy&&fresh){
+                              copy=true;
+                              for(android.content.UriPermission g:getContentResolver().getPersistedUriPermissions())
+                                if(g.isReadPermission()&&g.getUri().equals(uri)){copy=false;break;}
+                            }
+                            try(InputStream stream=getContentResolver().openInputStream(uri)){
+                              if(stream==null)throw new IOException();
+                              if(copy){
+                                failure="사본을 저장하지 못했습니다. 원본과 남은 저장 공간을 확인해 주세요.";
+                                File dir=new File(getNoBackupFilesDir(),"imports");
+                                if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException();
+                                pending=new File(dir,java.util.UUID.randomUUID().toString());
+                                try(FileOutputStream dst=new FileOutputStream(pending)){
+                                  byte[] buf=new byte[65536];long total=0;int n;
+                                  while((n=stream.read(buf))!=-1){
+                                    total+=n;
+                                    if(total>200000000L){failure="사본은 200MB까지 저장할 수 있습니다.";throw new IOException();}
+                                    dst.write(buf,0,n);
+                                  }
+                                  if(total==0)throw new IOException();
+                                  dst.getFD().sync();
+                                }
+                              }
+                            }
+                            File ready=pending;
+                            runOnUiThread(()->{
+                              if(id!=token||isFinishing()||isDestroyed()||current!=item){if(ready!=null)ready.delete();return;}
+                              waitForSource=false;root.removeView(wait);
+                              if(ready!=null){
+                                if(replacement!=null){
+                                  try{persist(uri);}catch(Exception ignored){}
+                                  put(item,"uri",uri.toString());put(item,"name",replacement);
+                                }
+                                put(item,"localDoc",ready.getName());put(item,"size",ready.length());save();
+                                if(prior!=null)prior.delete();
+                              }
+                              if(replacement!=null)open(item);
+                              else showSource(item,ready==null?uri:Uri.fromFile(ready));
+                            });
+                          }catch(Exception e){
+                            if(pending!=null)pending.delete();
+                            String reason=failure;
+                            runOnUiThread(()->{
+                              if(id!=token||isFinishing()||isDestroyed())return;
+                              waitForSource=false;root.removeView(wait);
+                              if(cached&&replacement==null){
+                                android.widget.Toast.makeText(this,"저장된 이전 사본을 엽니다.",android.widget.Toast.LENGTH_LONG).show();
+                                showSource(item,Uri.fromFile(prior));
+                              }else if(replacement!=null)android.widget.Toast.makeText(this,reason+" 다시 선택해 주세요.",android.widget.Toast.LENGTH_LONG).show();
+                              else reconnect(id,reason);
+                            });
+                          }
+                        }).start();
                       }
           '''
 
@@ -675,7 +800,7 @@ jobs:
                     Uri incoming=getIntent().getData();
                     int grants=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
                     if("content".equals(incoming.getScheme())&&(getIntent().getFlags()&grants)==grants)persist(incoming);
-                    add(incoming,true);
+                    freshSource=incoming;add(incoming,true);
                   }''')
               src=ui_replace(src,'void storePosition(){',
                   '''final Handler positionHandler=new Handler(Looper.getMainLooper());
@@ -1087,7 +1212,7 @@ jobs:
           def upgrade_split(src):
               src=ui_replace(src,'weight(tools,button("−",card,fg,()->view.zoomButton(-.25f)));','weight(tools,button("PDF 분할",soft,blue,this::splitDialog));')
               src=ui_replace(src,'weight(tools,button("+",card,fg,()->view.zoomButton(.25f)));','')
-              src=ui_replace(src,'super.onActivityResult(r,c,d);','super.onActivityResult(r,c,d);if(r==SPLIT_SAVE){finishSplit(c==RESULT_OK&&d!=null?d.getData():null);return;}')
+              src=ui_replace(src,'super.onActivityResult(r,c,d);','super.onActivityResult(r,c,d);if(r==603){reconnectResult(c==RESULT_OK&&d!=null?d.getData():null);return;}if(r==SPLIT_SAVE){finishSplit(c==RESULT_OK&&d!=null?d.getData():null);return;}')
               src=ui_replace(src,'pdf=readyDoc;root.removeView(loading);','needsPdfPassword=password!=null;pdf=readyDoc;root.removeView(loading);')
               src=ui_replace(src,'void closeViewers(){','void closeViewers(){discardSplit();')
               return ui_replace(src,'void pdfUI(float[] ratios){',SPLIT_SOURCE+'  void pdfUI(float[] ratios){')
@@ -1259,7 +1384,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.16-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.17-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -1293,13 +1418,16 @@ jobs:
           assert "this::splitDialog" in docx and "Intent.ACTION_CREATE_DOCUMENT" in docx
           assert "view.zoomButton(.25f)" not in docx and "view.zoomButton(-.25f)" not in docx
           assert "view.zoomButton(1-view.zoom)" in docx
-          assert "versionCode 34" in gradle
+          assert 'openSource(o);' in docx and 'freshSource=incoming;' in docx
+          assert 'reconnectResult(c==' in docx and 'getNoBackupFilesDir()' in docx
+          assert 'removeLocal(o);docs.remove(i)' in docx
+          assert "versionCode 35" in gradle
           assert "compileSdk 35" in gradle
           assert "pdfbox-android:2.0.27.0" in gradle
           assert "setPassword(password)" in docx
           assert "askPdfPassword(" in docx
           assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
-          assert "versionName '0.10.16'" in gradle
+          assert "versionName '0.10.17'" in gradle
           print("Source validation passed")
           PY
 
@@ -1336,7 +1464,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.16-APK
+          name: Haks-Viewer-v0.10.17-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -1345,8 +1473,8 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.16-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.16-full.yml
+          name: Haks-Viewer-v0.10.17-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.17-full.yml
           retention-days: 30
           if-no-files-found: warn
 
