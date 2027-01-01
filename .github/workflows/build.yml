@@ -92,7 +92,7 @@ jobs:
             test "$(stat -c %s "$F")" -gt 1000000
           done
 
-      - name: Restore v0.10.3 source and create v0.10.17
+      - name: Restore v0.10.3 source and create v0.10.18
         run: |
           python3 - <<'PY'
           import os
@@ -162,8 +162,8 @@ jobs:
 
           if updated.count("versionCode 21") != 1:
               raise SystemExit("Unexpected original versionCode")
-          updated = updated.replace("versionCode 21", "versionCode 35")
-          updated = updated.replace("0.10.3", "0.10.17")
+          updated = updated.replace("versionCode 21", "versionCode 36")
+          updated = updated.replace("0.10.3", "0.10.18")
           updated = updated.replace(
               "List> at=new ArrayList<>();",
               "List<Map<Integer,Node>> at=new ArrayList<>();",
@@ -318,8 +318,8 @@ jobs:
                           +"table{border-collapse:collapse;table-layout:fixed;max-width:100%;break-inside:auto}td{vertical-align:top;overflow:hidden}"
                           +"img{max-width:100%;height:auto;vertical-align:bottom}"
                           +(font.contains("HaksSerif")?"table{width:100%}td{border:1px solid #777;padding:4px}":"")
-                          +"@media screen{.sheet.compact-flow{min-height:0!important;padding-top:0!important;padding-bottom:0!important;border-bottom:0!important;margin-top:0!important;margin-bottom:0!important}"
-                          +".sheet.compact-flow .sheet-body{min-height:0!important;column-count:auto!important;column-gap:0!important;column-fill:auto!important;display:flow-root}.compact-flow+.compact-flow>.sheet-body>.p:first-child{margin-top:0!important}}"
+                          +"@media screen{.sheet.compact-flow,.sheet.spread-flow{min-height:0!important;padding-top:0!important;padding-bottom:0!important;border-bottom:0!important;margin-top:0!important;margin-bottom:0!important}"
+                          +".sheet.compact-flow .sheet-body{min-height:0!important;column-count:auto!important;column-gap:0!important;column-fill:auto!important;display:flow-root}.sheet.spread-flow>.sheet-body{min-height:0!important;column-fill:balance}.sheet+.sheet>.sheet-body>.p:first-child{margin-top:0!important}}"
                           +"@page{margin:0}@media print{html{background:white}.sheet{margin:0 auto;border:0;break-after:page}.sheet:last-child{break-after:auto}}"
                           +"</style></head><body>"+body+"</body></html>";
                       }
@@ -930,7 +930,7 @@ jobs:
                                     });
                                   }catch(Exception|OutOfMemoryError e){
                                     if(f!=null)f.delete();
-                                    runOnUiThread(()->{if(id==token)loading.setText("PDF 오류: "+e.getMessage());});
+                                    runOnUiThread(()->{if(id==token)loading.setText("PDF를 열 수 없습니다. 파일 크기와 저장 공간을 확인해 주세요.");});
                                   }
                                 }).start();
                               }
@@ -1217,8 +1217,34 @@ jobs:
               src=ui_replace(src,'void closeViewers(){','void closeViewers(){discardSplit();')
               return ui_replace(src,'void pdfUI(float[] ratios){',SPLIT_SOURCE+'  void pdfUI(float[] ratios){')
 
+          def continuous_view(src):
+              # Only change the PDF View containing the known size/scroll handler.
+              anchor=src.index("boolean keepOffset=placed&&w==ow;")
+              classes=list(re.finditer(r'\bclass\s+\w+\s+extends\s+(?:android\.view\.)?View\b[^{}]*\{',src[:anchor]))
+              if classes:
+                  i=classes[-1].end()
+                  depth=1
+                  for tok in re.finditer(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/|[{}]',src[i:],re.S):
+                      depth+=(tok[0]=='{')-(tok[0]=='}')
+                      if depth==0:break
+                  j=i+tok.start()
+                  if i<anchor<j:
+                      view=src[i:j]
+                      orig=view
+                      view=re.sub(r'\b(drawColor|setBackgroundColor)\((?:0x[\da-fA-F]{8}|bg|Color\.(?:LTGRAY|GRAY|DKGRAY|BLACK)|dark\s*\?\s*0x[\da-fA-F]{8}\s*:\s*0x[\da-fA-F]{8})\)',r'\1(android.graphics.Color.WHITE)',view)
+                      view=re.sub(r'(?i)\b((?:page)?(?:gap|spacing|space|dividerHeight)\s*=\s*)(?:dp\(\d+\)|\d+(?:\.\d+)?f?)(?=\s*[,;])',r'\g<1>0',view)
+                      view=re.sub(r'(ratios\s*\[[^\]]+\]\s*\)?\s*\+\s*)dp\(\d+\)',r'\g<1>0',view)
+                      print("PDF page styling:", "adjusted" if view!=orig else "no recognized color or gap")
+                      src=src[:i]+view+src[j:]
+              # Apply white backing even when the renderer uses the parent background.
+              src=ui_replace(src,'web=w;','web=w;w.setBackgroundColor(android.graphics.Color.WHITE);')
+              src=ui_replace(src,'int keepPage=page;','setBackgroundColor(android.graphics.Color.WHITE);int keepPage=page;')
+              # Avoid rendering raw exception strings and storage paths at document scale.
+              src=re.sub(r'ok=false;result="<meta charset=\'utf-8\'><p>문서를 열 수 없습니다\.[^;\n]*;', """ok=false;result="<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:20px;color:#364152;font:16px/1.6 sans-serif'>문서를 열 수 없습니다.<br>파일 형식과 손상 여부를 확인해 주세요.</body>";""",src)
+              return src
+
           main_path = "app/src/main/java/com/haks/viewer/MainActivity.java"
-          updated = set_heredoc(updated, main_path, upgrade_split(upgrade_password_pdf(upgrade_ui(upgrade_main(extract(main_path))))))
+          updated = set_heredoc(updated, main_path, continuous_view(upgrade_split(upgrade_password_pdf(upgrade_ui(upgrade_main(extract(main_path)))))))
 
           def replace_exact(source, old, new, label):
               if source.count(old) != 1:
@@ -1249,7 +1275,7 @@ jobs:
               source = replace_exact(
                   source,
                   ".sheet{position:relative;overflow:hidden;margin:0 auto;border-bottom:1px dashed #bbb}",
-                  ".sheet{position:relative;overflow:visible;margin:0 auto;border-bottom:1px solid #e1e4e8}",
+                  ".sheet{position:relative;overflow:visible;margin:0 auto;border:0}@media screen{html,body{background:#fff!important}body{margin:0!important}.sheet{background:#fff!important;border:0!important;box-shadow:none!important;margin:0 auto!important}}",
                   "continuous page CSS"
               )
               source = replace_exact(
@@ -1384,7 +1410,7 @@ jobs:
           # Java and Gradle source embedded. It does not need Git history.
           standalone = Path("standalone-workflow")
           standalone.mkdir(exist_ok=True)
-          (standalone / "Haks-Viewer-v0.10.17-full.yml").write_text(
+          (standalone / "Haks-Viewer-v0.10.18-full.yml").write_text(
               updated, encoding="utf-8"
           )
 
@@ -1421,13 +1447,16 @@ jobs:
           assert 'openSource(o);' in docx and 'freshSource=incoming;' in docx
           assert 'reconnectResult(c==' in docx and 'getNoBackupFilesDir()' in docx
           assert 'removeLocal(o);docs.remove(i)' in docx
-          assert "versionCode 35" in gradle
+          assert "box-shadow:none!important" in hwp
+          assert "spread-flow>.sheet-body{min-height:0!important" in docx
+          assert "web=w;w.setBackgroundColor(android.graphics.Color.WHITE);" in docx
+          assert "versionCode 36" in gradle
           assert "compileSdk 35" in gradle
           assert "pdfbox-android:2.0.27.0" in gradle
           assert "setPassword(password)" in docx
           assert "askPdfPassword(" in docx
           assert "TYPE_TEXT_VARIATION_PASSWORD" in docx
-          assert "versionName '0.10.17'" in gradle
+          assert "versionName '0.10.18'" in gradle
           print("Source validation passed")
           PY
 
@@ -1464,7 +1493,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Haks-Viewer-v0.10.17-APK
+          name: Haks-Viewer-v0.10.18-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
           if-no-files-found: error
@@ -1473,8 +1502,8 @@ jobs:
         uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: Haks-Viewer-v0.10.17-Full-Source
-          path: standalone-workflow/Haks-Viewer-v0.10.17-full.yml
+          name: Haks-Viewer-v0.10.18-Full-Source
+          path: standalone-workflow/Haks-Viewer-v0.10.18-full.yml
           retention-days: 30
           if-no-files-found: warn
 
